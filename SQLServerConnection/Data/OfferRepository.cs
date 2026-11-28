@@ -227,9 +227,13 @@ await using var command =
             cancellationToken);
     }
 
+    public async Task<OfferSummary?> GetOfferSummaryAsync(int id, CancellationToken cancellationToken = default) =>
+        (await GetOfferSummariesInternalAsync(null, cancellationToken, id)).SingleOrDefault();
+
     private async Task<List<OfferSummary>> GetOfferSummariesInternalAsync(
         string? filter,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        int? id = null)
     {
 
         var offers = new List<OfferSummary>();
@@ -271,23 +275,19 @@ await using var command =
             ON rl.ID = o.RetailerLocationID
 
         """;
+        var conditions = new List<string> { "o.IsPublished = 1", "p.IsPublished = 1" };
+        if (id.HasValue)
+            conditions.Add("o.ID = @ID");
         if (filter == "current")
         {
-            sql += """
-        
-        WHERE
-            o.ValidFrom <= @Today
-            AND o.ValidTo >= @Today
-        """;
+            conditions.Add("o.ValidFrom <= @Today AND o.ValidTo >= @Today");
         }
         else if (filter == "previous")
         {
-            sql += """
-        
-        WHERE
-            o.ValidTo < @Today
-        """;
+            conditions.Add("o.ValidTo < @Today");
         }
+
+        sql += "\nWHERE " + string.Join(" AND ", conditions);
 
         sql += """
     
@@ -300,6 +300,8 @@ await using var command =
 
         await using var command =
             new SqlCommand(sql, connection);
+        if (id.HasValue)
+            command.Parameters.Add("@ID", System.Data.SqlDbType.BigInt).Value = id.Value;
         command.Parameters.AddWithValue(
     "@Today",
     DateTime.Today);

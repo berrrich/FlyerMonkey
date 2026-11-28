@@ -1,0 +1,65 @@
+@using FlyerMonkey.Shared.Model
+
+<section class="card card-body my-4">
+    <h2 class="h4">Edit product details</h2>
+    <form method="post" action="@Action">
+        <input type="hidden" name="@TokenField" value="@TokenValue" />
+        <input type="hidden" name="action" value="save-details" />
+        <div class="row g-3 mb-3">
+            <div class="col-md-6">
+                <label class="form-label" for="product-name">Name</label>
+                <input class="form-control" id="product-name" name="name" maxlength="250" required value="@(Submitted?.Name ?? Product.Name)" />
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="product-brand">Brand</label>
+                <input class="form-control" id="product-brand" name="brand" maxlength="100" value="@(Submitted?.Brand ?? Product.Brand)" />
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="product-variant">Variant</label>
+                <input class="form-control" id="product-variant" name="variant" maxlength="150" value="@(Submitted?.Variant ?? Product.Variant)" />
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="product-pack">Pack size</label>
+                <input class="form-control" id="product-pack" name="pack" maxlength="100" value="@(Submitted?.PackSizeText ?? Product.PackSizeText)" />
+            </div>
+        </div>
+        <fieldset class="mb-3">
+            <legend class="h5">Categories</legend>
+            @if (!string.IsNullOrWhiteSpace(Product.LegacyCategory))
+            {
+                <p class="text-body-secondary">Legacy category text <strong>@Product.LegacyCategory</strong></p>
+            }
+            @foreach (var category in Product.Categories)
+            {
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" id="@($"category-{category.Id}")" name="category"
+                           value="@category.Id" checked="@(Submitted?.CategoryIds.Contains(category.Id) ?? category.Assigned)" />
+                    <label class="form-check-label" for="@($"category-{category.Id}")">@Label(category)</label>
+                </div>
+            }
+        </fieldset>
+        <div class="mb-3">
+            <label class="form-label" for="primary-category">Primary category</label>
+            <select class="form-select" name="primary" id="primary-category" aria-describedby="primary-help">
+                <option value="" selected="@(PrimaryId is null)">None</option>
+                @foreach (var category in Product.Categories)
+                {
+                    <option value="@category.Id" selected="@(PrimaryId == category.Id)">@Label(category)</option>
+                }
+            </select>
+            <div class="form-text" id="primary-help">Select the primary category in the category list above as well.</div>
+        </div>
+        <button class="btn btn-primary" type="submit">Save product details</button>
+    </form>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public CatalogueProductInspection Inspection { get; set; } = default!;
+    [Parameter] public CatalogueProductEdit? Submitted { get; set; }
+    [Parameter, EditorRequired] public string Action { get; set; } = "";
+    [Parameter] public string? TokenField { get; set; }
+    [Parameter] public string? TokenValue { get; set; }
+    private CatalogueProductAdmin Product => Inspection.Product;
+    private int? PrimaryId => Submitted is null ? Product.Categories.FirstOrDefault(c => c.Primary)?.Id : Submitted.PrimaryCategoryId;
+    private static string Label(CatalogueProductCategory category) => category.Active ? category.Name : category.Name + " (inactive)";
+}

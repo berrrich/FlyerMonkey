@@ -4,6 +4,9 @@ namespace FlyerMonkey.Shared.Services;
 
 public interface IOfferRepository
 {
+    async Task<OfferSummary?> GetOfferSummaryAsync(int id, CancellationToken cancellationToken = default) =>
+        (await GetOfferSummariesAsync(cancellationToken)).SingleOrDefault(offer => offer.OfferID == id);
+
     Task<List<OfferSummary>> GetOfferSummariesAsync(
         CancellationToken cancellationToken = default);
 

@@ -1,0 +1,258 @@
+﻿@using FlyerMonkey.Shared.Model
+@using FlyerMonkey.Web.Services
+
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="dark">
+<head>
+    <meta charset="utf-8" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <base href="/" />
+    <title>@PageHeading | FlyerMonkey</title>
+    <script src="/_content/FlyerMonkey.Shared/theme.js"></script>
+    <link rel="stylesheet" href="/_content/FlyerMonkey.Shared/lib/bootstrap/dist/css/bootstrap.min.css" />
+    <link rel="stylesheet" href="/_content/FlyerMonkey.Shared/app.css" />
+    <link rel="stylesheet" href="/FlyerMonkey.Web.styles.css" />
+</head>
+<body>
+    <MainLayout SignedInAccountHref="@AccountHref">
+        <Body>
+            <div class="container py-4">
+                <nav class="nav nav-pills flex-wrap gap-2 mb-4" aria-label="Catalogue Admin navigation">
+                    <NavLink class="nav-link" href="@Path" Match="NavLinkMatch.All">Overview</NavLink>
+                    @foreach (var section in CatalogueAdminList.All)
+                    {
+                        <NavLink class="nav-link" href="@section.Href(Path)" Match="NavLinkMatch.All">@section.Title</NavLink>
+                    }
+                    <NavLink class="nav-link" href="@($"{Path}/products/duplicate-preview")">Duplicate/Merge Preview</NavLink>
+                </nav>
+
+                <h1>@PageHeading</h1>
+
+                @if (Message is not null)
+                {
+                    <p role="@(Error ? "alert" : "status")" class="alert @(Error ? "alert-danger" : "alert-success")">@Message</p>
+                }
+                @if (SignIn is not null)
+                {
+                    <a class="btn btn-primary" href="@SignIn">Sign in</a>
+                }
+                @if (ShowPreview)
+                {
+                    <form method="get" action="@($"{Path}/products/duplicate-preview")" class="row gy-3 align-items-end my-3">
+                        <div class="col-sm">
+                            <label class="form-label" for="source-id">Source Product ID</label>
+                            <input class="form-control" type="number" min="1" required id="source-id" name="sourceId" value="@SourceId" />
+                        </div>
+                        <div class="col-sm">
+                            <label class="form-label" for="destination-id">Canonical destination Product ID</label>
+                            <input class="form-control" type="number" min="1" required id="destination-id" name="destinationId" value="@DestinationId" />
+                        </div>
+                        <div class="col-sm-auto"><button class="btn btn-primary" type="submit">Compare products</button></div>
+                    </form>
+                    @if (Preview is { } preview)
+                    {
+                        var previewHref = $"{Path}/products/duplicate-preview";
+                        var pairHref = $"{previewHref}?sourceId={SourceId}&destinationId={DestinationId}";
+                        @if (preview.RecommendedProductId is int recommended)
+                        {
+                            <p><strong>Recommended destination #@recommended.</strong> @preview.Recommendation</p>
+                            @if (recommended != DestinationId)
+                            {
+                                <a class="btn btn-outline-secondary" href="@($"{previewHref}?sourceId={DestinationId}&destinationId={SourceId}")">Use recommended destination</a>
+                            }
+                        }
+                        <div class="row g-3 my-3">
+                            <div class="col-lg-6"><CatalogueProductDependencies Inspection="preview.Source" Path="@Path" Heading="Source" Comparison="true" /></div>
+                            <div class="col-lg-6"><CatalogueProductDependencies Inspection="preview.Destination" Path="@Path" Heading="Canonical destination" Comparison="true" /></div>
+                        </div>
+                        <h2 class="h4">Conflicts and checks</h2>
+                        @if (preview.Conflicts.Count == 0)
+                        {
+                            <p>No conflicts flagged in the records compared.</p>
+                        }
+                        else
+                        {
+                            <ul>@foreach (var conflict in preview.Conflicts) { <li>@conflict</li> }</ul>
+                        }
+                        <h2 class="h4">Proposed reassignment</h2>
+                        <ul>@foreach (var proposal in preview.ProposedActions) { <li>@proposal</li> }</ul>
+                        <details class="mb-4">
+                            <summary>Database foreign keys referencing products and offers</summary>
+                            <ul>@foreach (var key in preview.ForeignKeys) { <li>@key</li> }</ul>
+                        </details>
+                        @if (preview.MergeBlockers is { Count: > 0 } blockers)
+                        {
+                            <h2 class="h4">Merge blocked</h2>
+                            <ul>@foreach (var blocker in blockers) { <li>@blocker</li> }</ul>
+                        }
+                        else if (preview.Confirmation is { } confirmation)
+                        {
+                            if (Confirm)
+                            {
+                                <section class="card card-body my-4">
+                                    <h2 class="h4">Confirm merge of #@SourceId into #@DestinationId</h2>
+                                    <p>The offers listed for the source will move to #@DestinationId. The source will leave the public catalogue and remain in Catalogue Admin. Its artwork and customer history will stay under #@SourceId.</p>
+                                    <form method="post" action="@($"{Path}/products/merge")">
+                                        <input type="hidden" name="@TokenField" value="@TokenValue" />
+                                        <input type="hidden" name="sourceId" value="@SourceId" />
+                                        <input type="hidden" name="destinationId" value="@DestinationId" />
+                                        <input type="hidden" name="confirmation" value="@confirmation" />
+                                        <button type="submit" class="btn btn-danger">Confirm merge</button>
+                                        <a class="btn btn-outline-secondary" href="@pairHref">Cancel</a>
+                                    </form>
+                                </section>
+                            }
+                            else
+                            {
+                                <a class="btn btn-outline-primary" href="@(pairHref + "&confirm=true")">Merge products</a>
+                            }
+                        }
+                    }
+                }
+                else if (Selected is { } row)
+                {
+                    var action = row.IsPublished ? "Unpublish" : "Publish";
+                    var record = Kind == "offers" ? "offer" : "product";
+                    var detailHref = $"{Path}/{Kind}/{row.Id}";
+                    <dl class="row mt-4">
+                        <dt class="col-sm-3">@(Kind == "offers" ? "Offer ID" : "Product ID")</dt>
+                        <dd class="col-sm-9">@row.Id</dd>
+                        <dt class="col-sm-3">Publication status</dt>
+                        <dd class="col-sm-9">@(row.IsPublished ? "Published" : "Unpublished")</dd>
+                        @if (row.ProductId is { } productId)
+                        {
+                            <dt class="col-sm-3">Product ID</dt>
+                            <dd class="col-sm-9"><a href="@($"{Path}/products/{productId}")">@productId</a></dd>
+                        }
+                        @if (Kind == "offers")
+                        {
+                            <dt class="col-sm-3">Retailer</dt>
+                            <dd class="col-sm-9">@(row.Retailer ?? "—")</dd>
+                            <dt class="col-sm-3">Valid to</dt>
+                            <dd class="col-sm-9">@(row.ValidTo?.ToString("dd MMM yyyy") ?? "—")</dd>
+                        }
+                    </dl>
+
+                    @if (Product?.MergedIntoProductId is int canonical)
+                    {
+                        <p>Retired by merge into <a href="@($"{Path}/products/{canonical}")">product #@canonical</a>.</p>
+                    }
+                    else if (Confirm)
+                    {
+                        <section class="card card-body my-4" aria-labelledby="confirm-publication">
+                            <h2 class="h4" id="confirm-publication">@action @record?</h2>
+                            <p>@row.Name (@record #@row.Id)</p>
+                            <form method="post" action="@detailHref">
+                                <input type="hidden" name="@TokenField" value="@TokenValue" />
+                                <input type="hidden" name="published" value="@(!row.IsPublished ? "true" : "false")" />
+                                <button class="btn btn-primary" type="submit">Confirm @action.ToLowerInvariant()</button>
+                                <a class="btn btn-outline-secondary" href="@detailHref">Cancel</a>
+                            </form>
+                        </section>
+                    }
+                    else
+                    {
+                        <a class="btn btn-outline-primary" href="@(detailHref + "?confirm=true")">@action</a>
+                    }
+                    @if (Product is { } product && !Confirm)
+                    {
+                        @if (product.MergedIntoProductId is null)
+                        {
+                            <CatalogueProductEditor Inspection="product" Submitted="Submitted" Action="@detailHref"
+                                                TokenField="@TokenField" TokenValue="@TokenValue" />
+                        }
+                        <CatalogueProductDependencies Inspection="product" Path="@Path" Heading="Associated records" />
+                        <a href="@($"{Path}/products/duplicate-preview?sourceId={row.Id}")">Compare this product</a>
+                    }
+                }
+                else if (Snapshot is { } snapshot)
+                {
+                    if (List is { } list)
+                    {
+                        var rows = CatalogueAdminList.Records(snapshot, list.Kind)
+                            .FindAll(item => item.IsPublished == list.IsPublished);
+                        <p class="text-body-secondary">@rows.Count @(rows.Count == 1 ? "record" : "records")</p>
+                        @if (rows.Count == 0)
+                        {
+                            <p>No @list.Title.ToLowerInvariant().</p>
+                        }
+                        else
+                        {
+                            <div class="table-responsive">
+                                <table class="table align-middle">
+                                    <thead>
+                                        <tr>
+                                            <th scope="col">ID</th>
+                                            <th scope="col">Product</th>
+                                            @if (list.Kind == "offers")
+                                            {
+                                                <th scope="col">Retailer</th>
+                                                <th scope="col">Valid to</th>
+                                            }
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach (var item in rows)
+                                        {
+                                            <tr>
+                                                <td>@item.Id</td>
+                                                <td><a href="@list.DetailHref(Path, item.Id)">@item.Name</a></td>
+                                                @if (list.Kind == "offers")
+                                                {
+                                                    <td>@item.Retailer</td>
+                                                    <td>@item.ValidTo?.ToString("dd MMM yyyy")</td>
+                                                }
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        }
+                    }
+                    else
+                    {
+                        <ul class="list-group mt-4">
+                            @foreach (var section in CatalogueAdminList.All)
+                            {
+                                var count = CatalogueAdminList.Records(snapshot, section.Kind)
+                                    .Count(row => row.IsPublished == section.IsPublished);
+                                <li class="list-group-item">
+                                    <a class="d-flex justify-content-between" href="@section.Href(Path)">
+                                        <span>@section.Title</span>
+                                        <span>@count</span>
+                                    </a>
+                                </li>
+                            }
+                        </ul>
+                    }
+                }
+            </div>
+        </Body>
+    </MainLayout>
+</body>
+</html>
+
+@code {
+    [Parameter] public CataloguePublicationSnapshot? Snapshot { get; set; }
+    [Parameter] public CatalogueAdminList? List { get; set; }
+    [Parameter] public CataloguePublicationRow? Selected { get; set; }
+    [Parameter] public string? Kind { get; set; }
+    [Parameter, EditorRequired] public string Path { get; set; } = "";
+    [Parameter] public string? Message { get; set; }
+    [Parameter] public bool Error { get; set; }
+    [Parameter] public bool Confirm { get; set; }
+    [Parameter] public string? SignIn { get; set; }
+    [Parameter] public string? AccountHref { get; set; }
+    [Parameter] public string? TokenField { get; set; }
+    [Parameter] public string? TokenValue { get; set; }
+    [Parameter] public CatalogueProductInspection? Product { get; set; }
+    [Parameter] public CatalogueProductEdit? Submitted { get; set; }
+    [Parameter] public bool ShowPreview { get; set; }
+    [Parameter] public CatalogueDuplicatePreview? Preview { get; set; }
+    [Parameter] public int SourceId { get; set; }
+    [Parameter] public int DestinationId { get; set; }
+
+    private string PageHeading => ShowPreview ? (Confirm && Preview?.Confirmation is not null ? "Confirm product merge" : "Duplicate/Merge Preview")
+        : Selected?.Name ?? List?.Title ?? "Catalogue Admin";
+}

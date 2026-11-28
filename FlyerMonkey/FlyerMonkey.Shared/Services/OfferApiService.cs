@@ -1,5 +1,6 @@
 ﻿using System.Net.Http.Json;
 using FlyerMonkey.Shared.Model;
+using System.Net;
 
 namespace FlyerMonkey.Shared.Services;
 
@@ -10,6 +11,14 @@ public class OfferApiService : IOfferService
     public OfferApiService(HttpClient httpClient)
     {
         _httpClient = httpClient;
+    }
+
+    public async Task<OfferSummary?> GetOfferAsync(int id, CancellationToken cancellationToken = default)
+    {
+        using var response = await _httpClient.GetAsync($"api/offers/{id}", cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NotFound) return null;
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<OfferSummary>(cancellationToken);
     }
 
     public Task<List<OfferSummary>> GetOffersAsync(

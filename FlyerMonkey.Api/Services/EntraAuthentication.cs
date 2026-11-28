@@ -59,6 +59,13 @@ public static class EntraAuthentication
             foreach (var permission in CraterPermissions.All)
                 options.AddPolicy(permission, policy => policy.AddRequirements(new CraterPermission(permission)));
         });
+        services.AddAuthorization(options => options.AddPolicy(CataloguePublication.Policy, policy =>
+        {
+            policy.AddAuthenticationSchemes(JwtBearerDefaults.AuthenticationScheme);
+            if (configuration.GetValue<bool>("CustomerAuthentication:Enabled"))
+                policy.AddAuthenticationSchemes(CustomerAuthentication.Scheme);
+            policy.RequireAuthenticatedUser();
+        }));
         services.AddSingleton<IAuthorizationHandler, CraterPermissionHandler>();
         return services;
     }

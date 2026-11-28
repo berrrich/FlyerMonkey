@@ -45,8 +45,8 @@ Visual Studio. Do not copy secrets into launch profiles or source files.
    remains a separate optional action.
 5. While signed out, open `https://localhost:7094/products` and
    `https://localhost:7255/api/products`. Both remain public (subject to existing
-   catalogue/database connectivity). Web's public catalogue still uses its existing
-   published API; the direct localhost request checks the local API boundary.
+   catalogue/database connectivity). The operator-local Web profile sends public
+   catalogue reads and admin requests to the local API on port 7255.
 6. Stop debugging with **Shift+F5**. Select the ordinary development startup targets
    when operator authentication is not wanted.
 

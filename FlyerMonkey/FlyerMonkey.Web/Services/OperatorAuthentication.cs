@@ -125,12 +125,14 @@ public static class OperatorAuthentication
             return Results.SignOut(new AuthenticationProperties { RedirectUri = "/" },
                 [OpenIdConnectDefaults.AuthenticationScheme]);
         }).AllowAnonymous());
-        app.MapGet("/operator", (HttpContext context, Microsoft.AspNetCore.Antiforgery.IAntiforgery antiforgery) =>
+        app.MapGet("/operator", async (HttpContext context, Microsoft.AspNetCore.Antiforgery.IAntiforgery antiforgery) =>
         {
             context.Response.Headers.CacheControl = "no-store";
             var tokens = antiforgery.GetAndStoreTokens(context);
             var accessLink = app.Environment.IsDevelopment() ? "<p><a href='/operator/access'>Check local identity and API permissions</a></p>" : "";
-            return Results.Content($"<p>Operator signed in. Production generation remains disabled.</p>{accessLink}<form method='get' action='/operator/artwork'><label>Product ID <input type='number' name='productId' min='1' required></label><button>View my artwork</button></form><form method='post' action='/operator/signout'><input type='hidden' name='{tokens.FormFieldName}' value='{System.Net.WebUtility.HtmlEncode(tokens.RequestToken)}'><button>Sign out</button></form>", "text/html");
+            var catalogueLink = await CatalogueAdmin.HasAccessAsync(context, customer: false)
+                ? $"<p><a href='{CatalogueAdmin.OperatorPath}'>Catalogue Admin</a></p>" : "";
+            return Results.Content($"<p>Operator signed in. Production generation remains disabled.</p>{accessLink}{catalogueLink}<form method='get' action='/operator/artwork'><label>Product ID <input type='number' name='productId' min='1' required></label><button>View my artwork</button></form><form method='post' action='/operator/signout'><input type='hidden' name='{tokens.FormFieldName}' value='{System.Net.WebUtility.HtmlEncode(tokens.RequestToken)}'><button>Sign out</button></form>", "text/html");
         }).RequireAuthorization();
         app.MapGet("/operator/artwork", async (int productId, HttpContext context, ITokenAcquisition acquisition, IConfiguration configuration) =>
         {

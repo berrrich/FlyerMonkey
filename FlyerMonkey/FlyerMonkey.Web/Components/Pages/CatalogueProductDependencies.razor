@@ -1,0 +1,108 @@
+﻿@using System.Globalization
+@using FlyerMonkey.Shared.Model
+
+<section class="card card-body my-3">
+    <h2 class="h4">@Heading</h2>
+    @if (Comparison)
+    {
+        <p><a href="@($"{Path}/products/{Product.Id}")">#@Product.Id @Product.Name</a>
+            · @(Product.IsPublished ? "Published" : "Unpublished")</p>
+        <dl class="row">
+            <dt class="col-5">Brand</dt><dd class="col-7">@(Product.Brand ?? "—")</dd>
+            <dt class="col-5">Variant</dt><dd class="col-7">@(Product.Variant ?? "—")</dd>
+            <dt class="col-5">Pack size</dt><dd class="col-7">@(Product.PackSizeText ?? "—")</dd>
+            <dt class="col-5">Barcode</dt><dd class="col-7">@(Product.Barcode ?? "—")</dd>
+            <dt class="col-5">Legacy category</dt><dd class="col-7">@(Product.LegacyCategory ?? "—")</dd>
+        </dl>
+        <h3 class="h5">Category links</h3>
+        @if (Product.Categories.Any(c => c.Assigned))
+        {
+            <ul>
+                @foreach (var category in Product.Categories.Where(c => c.Assigned))
+                {
+                    <li>#@category.Id @category.Name @(category.Primary ? "(primary)" : "") @(!category.Active ? "(inactive)" : "")</li>
+                }
+            </ul>
+        }
+        else { <p>No category links.</p> }
+    }
+    <h3 class="h5">Artwork</h3>
+    @if (string.IsNullOrWhiteSpace(Product.ImageReference))
+    {
+        <p>No product image reference.</p>
+    }
+    else
+    {
+        <figure>
+            <img class="img-thumbnail" width="160" loading="lazy" src="@($"{Path}/products/{Product.Id}/image")" alt="Product image for @Product.Name"
+                 onerror="this.hidden=true;this.nextElementSibling.hidden=false;" />
+            <p hidden>Product image unavailable.</p>
+            @if (Comparison) { <figcaption class="text-break">@Product.ImageReference</figcaption> }
+        </figure>
+    }
+    <p>Classic Crater artwork @(Inspection.HasClassicArtwork switch
+        { true => "present", false => "absent on this host", null => "status unavailable" }).</p>
+    @if (Comparison)
+    {
+        <ul>
+            <li>Saved operator artwork records: @Count(Inspection.SavedOperatorArtwork)</li>
+            <li>Approved artwork manifest entries: @Count(Inspection.ApprovedArtwork)</li>
+            <li>Private customer product folders on this host: @Count(Inspection.PrivateProductFolders)</li>
+        </ul>
+    }
+    <h3 class="h5">Offers</h3>
+    @if (Product.Offers.Count == 0)
+    {
+        <p>No associated offers.</p>
+    }
+    else
+    {
+        <div class="table-responsive">
+            <table class="table align-middle">
+                <thead><tr><th scope="col">Offer ID</th><th scope="col">Retailer</th><th scope="col">Price</th>
+                    <th scope="col">Valid from</th><th scope="col">Valid to</th><th scope="col">Publication status</th></tr></thead>
+                <tbody>
+                    @foreach (var offer in Product.Offers)
+                    {
+                        <tr>
+                            <td><a href="@($"{Path}/offers/{offer.Id}")">@offer.Id</a>@if (Comparison && offer.PromotionLinks > 0) { <br /><small>@offer.PromotionLinks promotion links</small> }</td>
+                            <td>@(offer.Retailer ?? (offer.RetailerId is int retailer ? $"#{retailer}" : "—"))
+                                @if (Comparison && offer.LocationId is int location) { <span>(location #@location)</span> }
+                            </td>
+                            <td>@(offer.Price?.ToString("C", CultureInfo.GetCultureInfo("en-AU")) ?? "—")</td>
+                            <td>@(offer.ValidFrom?.ToString("dd MMM yyyy") ?? "—")</td>
+                            <td>@(offer.ValidTo?.ToString("dd MMM yyyy") ?? "—")</td>
+                            <td>@(offer.IsPublished ? "Published" : "Unpublished")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+    @if (Comparison)
+    {
+        <h3 class="h5">Provider listings</h3>
+        @if (Product.ProviderListings.Count == 0)
+        {
+            <p>No provider listings.</p>
+        }
+        else
+        {
+            <ul>
+                @foreach (var listing in Product.ProviderListings)
+                {
+                    <li>#@listing.Id (provider @listing.ProviderId, retailer @listing.RetailerId, location @listing.LocationId)</li>
+                }
+            </ul>
+        }
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public CatalogueProductInspection Inspection { get; set; } = default!;
+    [Parameter, EditorRequired] public string Path { get; set; } = "";
+    [Parameter, EditorRequired] public string Heading { get; set; } = "";
+    [Parameter] public bool Comparison { get; set; }
+    private CatalogueProductAdmin Product => Inspection.Product;
+    private static string Count(int? count) => count?.ToString(CultureInfo.InvariantCulture) ?? "Unavailable";
+}

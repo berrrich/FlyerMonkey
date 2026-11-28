@@ -3,11 +3,6 @@ using FlyerMonkey.Web.Components;
 using Syncfusion.Blazor;
 using FlyerMonkey.Web.Services;
 using Microsoft.AspNetCore.Components.Web;
-using AppProductService =
-    FlyerMonkey.Shared.Services.IProductService;
-
-using WebProductApiService =
-    FlyerMonkey.Shared.Services.ProductApiService;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddScoped<WebsiteCraterSession>();
@@ -26,26 +21,15 @@ builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 
 builder.Services.AddSyncfusionBlazor();
+builder.Services.AddHttpClient("CatalogueAdmin", client => client.Timeout = TimeSpan.FromSeconds(15))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddApprovedArtworkClient(builder.Configuration.GetValue<bool>("ApprovedArtwork:Enabled"),
     builder.Configuration["ApprovedArtwork:ApiBaseUrl"]);
 
 builder.Services.AddWebCraterClients(builder.Environment.IsDevelopment(),
     builder.Configuration.GetValue<bool>("CraterIt:Enabled"), builder.Configuration["CraterIt:ApiBaseUrl"]);
 
-builder.Services.AddHttpClient<
-    AppProductService,
-    WebProductApiService>(client =>
-    {
-        client.BaseAddress = new Uri(
-    "https://flyermonkeyapi-g7htasdacxfzgbcd.australiaeast-01.azurewebsites.net/");
-    }).AddTypedClient<WebProductApiService>();
-builder.Services.AddHttpClient<
-    IOfferService,
-    OfferApiService>(client =>
-    {
-        client.BaseAddress = new Uri(
-            "https://flyermonkeyapi-g7htasdacxfzgbcd.australiaeast-01.azurewebsites.net/");
-    });
+builder.Services.AddPublicCatalogueClients(builder.Configuration, builder.Environment);
 
 var app = builder.Build();
 
@@ -84,6 +68,7 @@ if (operatorAuthentication || customerAuthentication)
     }
 }
 app.UseAntiforgery();
+app.MapCatalogueAdmin(operatorAuthentication, customerAuthentication);
 
 app.MapStaticAssets();
 

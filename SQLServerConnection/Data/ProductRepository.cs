@@ -156,7 +156,9 @@ foreach (var categoryName in categoryNames)
         }
     }
 
-    public ProductRepository(string connectionString)
+    private readonly bool _publishedOnly;
+
+    public ProductRepository(string connectionString, bool publishedOnly = false)
     {
         if (string.IsNullOrWhiteSpace(connectionString))
         {
@@ -166,6 +168,7 @@ foreach (var categoryName in categoryNames)
         }
 
         _connectionString = connectionString;
+        _publishedOnly = publishedOnly;
     }
 
     private async Task<SqlConnection> OpenConnectionWithRetryAsync(
@@ -213,7 +216,7 @@ foreach (var categoryName in categoryNames)
     {
         var products = new List<Product>();
 
-        const string sql = """
+        var sql = $$"""
     SELECT
         ID,
         Name,
@@ -223,7 +226,8 @@ foreach (var categoryName in categoryNames)
         Barcode,
         Category,
         ImageBlobPath
-    FROM Products
+    FROM dbo.Products
+    {{(_publishedOnly ? "WHERE IsPublished = 1" : "")}}
     ORDER BY Name
     """;
 

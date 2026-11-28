@@ -6,6 +6,7 @@ namespace FlyerMonkey.Api.Controllers;
 
 [Microsoft.AspNetCore.Authorization.AllowAnonymous]
 [ApiController]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 [Route("api/[controller]")]
 public class OffersController : ControllerBase
 {
@@ -44,5 +45,12 @@ public class OffersController : ControllerBase
             await _offerRepository.GetPreviousOfferSummariesAsync(cancellationToken);
 
         return Ok(offers);
+    }
+
+    [HttpGet("{id:int}")]
+    public async Task<ActionResult<OfferSummary>> GetOffer(int id, CancellationToken cancellationToken)
+    {
+        var offer = await _offerRepository.GetOfferSummaryAsync(id, cancellationToken);
+        return offer is null ? NotFound() : Ok(offer);
     }
 }

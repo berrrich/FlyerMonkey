@@ -11,6 +11,13 @@ public sealed class ClassicCraterArtwork(string root, ICustomerCraterStore quota
 
     public bool Exists(int productId) => File.Exists(Latest(productId));
 
+    public bool InspectExists(int productId)
+    {
+        try { return (File.GetAttributes(Latest(productId)) & FileAttributes.Directory) == 0; }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
+    }
+
     public byte[]? Read(int productId)
     {
         var file = Latest(productId);

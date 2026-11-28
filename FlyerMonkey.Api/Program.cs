@@ -26,9 +26,10 @@ if (customerAuthentication)
     builder.Services.AddSingleton<ICustomerRepository>(new CustomerRepository(sqlConnectionString));
 
 builder.Services.AddSingleton<IProductRepository>(
-    new ProductRepository(sqlConnectionString));
+    new ProductRepository(sqlConnectionString, publishedOnly: true));
 
 builder.Services.AddScoped<ProductService>();
+builder.Services.AddSingleton(new CataloguePublication(sqlConnectionString));
 
 builder.Services.AddScoped<ProductImageService>();
 

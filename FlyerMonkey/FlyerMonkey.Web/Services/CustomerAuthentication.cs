@@ -26,7 +26,7 @@ public static class CustomerAuthentication
 
     // Deliberately narrow local destinations. No browser-supplied host, fragment or nested redirect.
     public static string SafeReturn(string? value) => value is not null &&
-        (value is "/" or AccountPath ||
+        (value is "/" or AccountPath or "/catalogue-admin" ||
             Regex.IsMatch(value, @"\A/products/[1-9][0-9]{0,8}(\?crater=true)?\z", RegexOptions.CultureInvariant) ||
             IsCraterPage(value))
         ? value : "/";
@@ -223,6 +223,7 @@ public static class CustomerAuthentication
                 DisplayName = context.User.FindFirstValue("name"),
                 Email = CustomerIdentity.DisplayEmail(context.User),
                 Account = account,
+                CatalogueAdminAccess = await CatalogueAdmin.HasAccessAsync(context, customer: true),
                 CraterStatus = account is null ? null : await CustomerCrater.ReadAccountStatusAsync(context, productId ?? 139),
                 SignOutToken = (token.FormFieldName, token.RequestToken!),
                 Message = response?.StatusCode == HttpStatusCode.NotFound

@@ -46,6 +46,9 @@ public sealed class ApprovedArtworkController : ControllerBase
                 logger.LogWarning("Approved artwork 404 stage {Stage}", "product-unapproved");
                 return NotFound();
             }
+            stage = "catalogue-publication";
+            if (await HttpContext.RequestServices.GetRequiredService<ProductService>().GetAsync(productId, token) is null)
+                return NotFound();
             logger.LogInformation("Approved artwork stage {Stage}", "manifest-matched");
             // No credential or storage resolution for disabled or unapproved requests.
             stage = "reader-resolution";

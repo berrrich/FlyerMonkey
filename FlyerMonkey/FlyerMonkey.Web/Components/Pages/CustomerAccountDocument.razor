@@ -26,6 +26,10 @@
             @if (SignOutToken is { } token)
             {
                 <CustomerAccountSummary DisplayName="@DisplayName" Email="@Email" Account="@Account" CraterStatus="@CraterStatus" />
+                @if (CatalogueAdminAccess)
+                {
+                    <p><a href="/catalogue-admin">Catalogue Admin</a></p>
+                }
                 @if (Account is not null && ProductId is { } id)
                 {
                     <p><a href="@($"/customer/crater/{id}")">Open Crater It on Product @id</a></p>
@@ -62,6 +66,7 @@
     [Parameter] public string? DisplayName { get; set; }
     [Parameter] public string? Email { get; set; }
     [Parameter] public CustomerAccount? Account { get; set; }
+    [Parameter] public bool CatalogueAdminAccess { get; set; }
     [Parameter] public string? CraterStatus { get; set; }
     [Parameter] public (string Field, string Value)? SignOutToken { get; set; }
     [Parameter] public string? Message { get; set; }

@@ -95,10 +95,12 @@ try
     using var cancelled = new CancellationTokenSource(); cancelled.Cancel();
     await Reject<OperationCanceledException>(() => reader.ReadAsync(entry, cancelled.Token), "Cancellation honored");
 
-    async Task<IActionResult> Call(bool enabled, string json, int id = 102, bool storage = false, IConfiguration? actualConfiguration = null)
+    async Task<IActionResult> Call(bool enabled, string json, int id = 102, bool storage = false,
+        IConfiguration? actualConfiguration = null, bool published = true)
     {
         await File.WriteAllTextAsync(Path.Combine(root,"approved-artwork.json"),json);
         var services = new ServiceCollection().AddLogging(builder => builder.AddProvider(new CaptureProvider(diagnostics)));
+        services.AddSingleton(new ProductService(new FixtureProductRepository(published)));
         if(storage) services.AddSingleton(reader);
         using var provider = services.BuildServiceProvider();
         var controller = new ApprovedArtworkController { ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { RequestServices = provider } } };
@@ -168,6 +170,7 @@ try
     Check(await Call(true, Manifest()) is NotFoundResult, "Empty approval denies before storage resolution");
     Check(diagnostics.Any(x => x.Contains("404 stage product-unapproved")), "Missing approval 404 is distinguishable");
     Check(await Call(true, Manifest(entry), 88) is NotFoundResult, "Unapproved product denied");
+    Check(await Call(true, Manifest(entry), published: false) is NotFoundResult, "An unpublished product hides approved artwork before storage resolution");
     Check(await Call(true, Manifest(entry), -1) is NotFoundResult, "Invalid product denied");
     Check(await Call(true, "broken") is StatusCodeResult { StatusCode:503 }, "Malformed approval fails closed");
     Check(diagnostics.Any(x => x.Contains("503 stage manifest-read")), "Bad manifest diagnostic does not masquerade as 404");
@@ -549,4 +552,13 @@ sealed class DisplayMobileCustomer : IMobileCustomerSession
     public Task SignInAsync(bool includeCraterStatus = false) => throw new Exception("Unexpected sign-in");
     public Task SignOutAsync() => throw new Exception("Unexpected sign-out");
     public Task GenerateCraterAsync(int productId, bool classic = false) => throw new Exception("Paid generation forbidden");
+}
+
+sealed class FixtureProductRepository(bool published) : SQLServerConnection.Data.IProductRepository
+{
+    public Task<List<Product>> GetProductsAsync(CancellationToken token = default) =>
+        Task.FromResult(published ? new List<Product> { new() { ID = 102, Name = "Approved fixture" } } : []);
+
+    public Task<int> AddProductAsync(Product product, CancellationToken token = default) =>
+        throw new NotSupportedException();
 }

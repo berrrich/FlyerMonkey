@@ -162,8 +162,7 @@ else
 
         try
         {
-            var offers = await OfferService.GetOffersAsync();
-            _offer = offers.FirstOrDefault(o => o.OfferID == Id);
+            _offer = await OfferService.GetOfferAsync(Id);
         }
         catch (Exception ex)
         {

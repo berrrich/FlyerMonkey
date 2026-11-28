@@ -6,6 +6,7 @@ namespace FlyerMonkey.Api.Controllers;
 
 [Microsoft.AspNetCore.Authorization.AllowAnonymous]
 [ApiController]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 [Route("api/[controller]")]
 public class ProductsController : ControllerBase
 {
@@ -72,6 +73,4 @@ public class ProductsController : ControllerBase
         return File(imageStream, "image/jpeg");
     }
 
-    // Catalog API is read-only. Administrative writes use the Windows Reviewer's
-    // direct SQL/Blob workflow; do not expose that privilege through this API.
 }

@@ -239,6 +239,9 @@ try
         "Actual Web/API tenant, resource and allowed client agree");
     Check(apiProfile.GetSection("Authentication:OperatorPermissions").Get<string[]>() is ["Crater.ViewOwn"] &&
         apiProfile.GetValue<bool>("Authentication:ViewOwnOnly"), "Local pilot grants/caps only ViewOwn");
+    Check(webProfile["PublicCatalogue:ApiBaseUrl"] == webProfile["Authentication:ApiBaseUrl"] &&
+        Uri.TryCreate(webProfile["PublicCatalogue:ApiBaseUrl"], UriKind.Absolute, out var catalogueRoot) &&
+        catalogueRoot.IsLoopback, "Operator-local public catalogue and admin target the same loopback API");
     Check(apiProfile["Authentication:OperatorObjectId"] is null && webProfile["Authentication:OperatorObjectId"] is null &&
         webProfile["Authentication:WebClientSecret"] is null, "Owner ID and Web credential stay outside launch profiles");
     async Task<string> RenderCrater(bool authenticated, bool expanded, int productId = 102, ILocalDevelopmentGeneration? generation = null)
@@ -306,7 +309,8 @@ try
         "Failure displays useful guidance without success preview");
     await failedState.GenerateAsync(failedGeneration, selected, "comet");
     Check(failedGeneration.Calls == 1, "Failure does not automatically repeat paid attempt");
-    Console.WriteLine($"{checks} offline Web challenge/cookie/antiforgery checks passed. No real Entra sign-in tested.");
+    await CatalogueAdminUiChecks.RunAsync(Check);
+    Console.WriteLine($"{checks} offline Web authentication and UI checks passed. No real Entra sign-in tested.");
     return 0;
 }
 catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
