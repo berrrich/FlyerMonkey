@@ -10,12 +10,15 @@
   <ItemGroup>
     <PackageReference Include="Azure.Storage.Blobs" Version="12.29.2" />
     <PackageReference Include="OpenAI" Version="2.13.0" />
+    <ProjectReference Include="../../SQLServerConnection/SQLServerConnection.csproj" />
     <Compile Include="../../FlyerMonkey.Reviewer.Windows/Services/ClassicImageGenerationService.cs" Link="ClassicImageGenerationService.cs" />
     <Compile Include="../../FlyerMonkey.Reviewer.Windows/Services/ClassicImageValidation.cs" Link="ClassicImageValidation.cs" />
     <Compile Include="../../FlyerMonkey.Reviewer.Windows/Services/ProductImageService.cs" Link="ProductImageService.cs" />
     <Compile Include="../../FlyerMonkey.Reviewer.Windows/Models/ExtractedProduct.cs" Link="ExtractedProduct.cs" />
+    <Compile Include="../../FlyerMonkey.Reviewer.Windows/Models/CatalogueReviewDecision.cs" Link="CatalogueReviewDecision.cs" />
     <Compile Include="../../FlyerMonkey.Reviewer.Windows/Services/ClassicImageFileService.cs" Link="ClassicImageFileService.cs" />
     <Compile Include="../../FlyerMonkey.Reviewer.Windows/Services/ProductImageUploadService.cs" Link="ProductImageUploadService.cs" />
     <Compile Include="../../FlyerMonkey.Reviewer.Windows/Services/ProductValidationService.cs" Link="ProductValidationService.cs" />
+    <Compile Include="../../FlyerMonkey.Reviewer.Windows/Services/DuplicateDecisionGate.cs" Link="DuplicateDecisionGate.cs" />
   </ItemGroup>
 </Project>

@@ -33,15 +33,17 @@ namespace FlyerMonkey.Reviewer.Windows
                     ? "(No promotion text)"
                     : originalPromotion;
 
-            var existingSelections = new HashSet<string>(
-                selectedTypes ?? Enumerable.Empty<string>(),
-                System.StringComparer.OrdinalIgnoreCase);
+            var existingSelections = (selectedTypes ?? [])
+                .Distinct(System.StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(name => name, System.StringComparer.OrdinalIgnoreCase);
 
             _choices = availableTypes
+                .Concat(existingSelections.Keys)
+                .Distinct(System.StringComparer.OrdinalIgnoreCase)
                 .Select(name => new PromotionChoice
                 {
-                    Name = name,
-                    IsSelected = existingSelections.Contains(name)
+                    Name = existingSelections.GetValueOrDefault(name, name),
+                    IsSelected = existingSelections.ContainsKey(name)
                 })
                 .ToList();
 

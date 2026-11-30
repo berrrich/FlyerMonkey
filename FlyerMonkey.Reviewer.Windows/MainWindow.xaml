@@ -52,7 +52,8 @@
                 <Border DockPanel.Dock="Top" Padding="20" BorderBrush="{DynamicResource ReviewerBorder}" BorderThickness="0,0,0,1">
                     <TextBlock Text="PAGES" FontSize="18" FontWeight="SemiBold"/>
                 </Border>
-                <ListBox x:Name="PageList" Margin="10" BorderThickness="0" Background="Transparent" SelectionChanged="PageList_SelectionChanged">
+                <ListBox x:Name="PageList" Margin="10" BorderThickness="0" Background="Transparent" SelectionChanged="PageList_SelectionChanged"
+                         PreviewMouseWheel="PageList_PreviewMouseWheel" VirtualizingPanel.ScrollUnit="Item">
                     <ListBox.ItemTemplate>
                         <DataTemplate>
                             <Border Margin="0,0,0,8" Padding="12" BorderBrush="{DynamicResource ReviewerBorder}" BorderThickness="1" CornerRadius="6">
@@ -269,7 +270,26 @@ PreviewMouseWheel="ProductList_PreviewMouseWheel" BorderThickness="0" Background
                                         </Grid>
                                     </Border>
                                     <TextBlock Text="{Binding CatalogueStatus}" TextWrapping="Wrap" Margin="0,6,0,0"/>
-                                    <Expander Header="Catalogue matches and decision" Margin="0,4">
+                                    <Border Margin="0,4" Padding="6,4">
+                                        <Border.Style>
+                                            <Style TargetType="Border">
+                                                <Setter Property="Background" Value="#525D68"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding DuplicateBadge}" Value="{x:Static services:MatchBadge.Pending}">
+                                                        <Setter Property="Background" Value="#A3430B"/>
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding DuplicateBadge}" Value="{x:Static services:MatchBadge.Confirmed}">
+                                                        <Setter Property="Background" Value="#216746"/>
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding DuplicateBadge}" Value="{x:Static services:MatchBadge.Warning}">
+                                                        <Setter Property="Background" Value="#7B3455"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                        <TextBlock Text="{Binding DuplicateBadgeText}" Foreground="White" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                    </Border>
+                                    <Expander Header="Catalogue matches and decision" IsExpanded="True" Margin="0,4">
                                         <StackPanel>
                                             <Button Content="Check catalogue" Click="CheckCatalogue_Click"
                                                     IsEnabled="{Binding CanCheckCatalogue}" Margin="0,2"/>
@@ -310,9 +330,9 @@ PreviewMouseWheel="ProductList_PreviewMouseWheel" BorderThickness="0" Background
                                                     </Style>
                                                 </Button.Style>
                                             </Button>
-                                            <Button Content="Keep as separate product" Click="CatalogueDecision_Click"
+                                            <Button Content="Confirm new product" Click="CatalogueDecision_Click"
                                                     Tag="{x:Static identity:ProductReviewChoice.KeepSeparate}" Margin="0,2"/>
-                                            <Button Content="Review later" Click="CatalogueDecision_Click"
+                                            <Button Content="Review later (local draft only)" Click="CatalogueDecision_Click"
                                                     Tag="{x:Static identity:ProductReviewChoice.ReviewLater}" Margin="0,2"/>
                                             <Button Content="Use automatic matching" Click="CatalogueDecision_Click"
                                                     Tag="{x:Static identity:ProductReviewChoice.Automatic}" Margin="0,2"/>
@@ -368,9 +388,19 @@ PreviewMouseWheel="ProductList_PreviewMouseWheel" BorderThickness="0" Background
                                     <Button Content="Cancel image" Tag="{Binding}" Click="CancelCrater_Click" Margin="5" Padding="8,4">
                                         <Button.Style><Style TargetType="Button"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding IsCraterGenerating}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></Button.Style>
                                     </Button>
-                                    <Button Content="Edit Image" Tag="{Binding}" Click="EditImage_Click" IsEnabled="{Binding HasImage}" Margin="5" Padding="8,6"/>
+                                    <Button Content="Edit Image" Tag="{Binding}" Click="EditImage_Click" Margin="5" Padding="8,6"/>
                                     <Button Content="Remove / Archive" Tag="{Binding}" Click="RemoveImage_Click" IsEnabled="{Binding HasImage}" Margin="5" Padding="8,6" ToolTip="Clear this offer image reference. The product, offer and image file are kept."/>
-                                    <local:ProductThumbnail Source="{Binding ImageFilePath}" HorizontalAlignment="Center" Stretch="Uniform" Margin="5" Cursor="Hand" MouseLeftButtonUp="ProductImage_Click"/>
+                                    <local:ProductThumbnail x:Name="CurrentThumbnail" ImagePath="{Binding ImageFilePath}" HorizontalAlignment="Center" Stretch="Uniform" Margin="5" Cursor="Hand" MouseLeftButtonUp="ProductImage_Click"/>
+                                    <StackPanel Visibility="{Binding MissingVisibility, ElementName=CurrentThumbnail}">
+                                        <TextBlock Text="Current image missing or unavailable" TextWrapping="Wrap"/>
+                                        <Button Content="Retry image" Tag="{Binding ElementName=CurrentThumbnail}" Click="RetryImage_Click" Margin="0,4"/>
+                                    </StackPanel>
+                                    <StackPanel Visibility="{Binding ClassicProposalVisibility}">
+                                        <TextBlock Text="Proposed image — check it matches the product" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                        <local:ProductThumbnail ImagePath="{Binding ClassicProposalPath}" HorizontalAlignment="Center" Stretch="Uniform" Margin="5"/>
+                                        <Button Content="Accept proposal" Tag="{Binding}" Click="AcceptClassicProposal_Click" Margin="0,4"/>
+                                        <Button Content="Reject / Keep Current Image" Tag="{Binding}" Click="RejectClassicProposal_Click"/>
+                                    </StackPanel>
                                 </StackPanel>
                             </Border>
                         </DataTemplate>

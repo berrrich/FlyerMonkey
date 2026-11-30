@@ -294,7 +294,8 @@ internal static class Program
                 "Catalogue lookup failure keeps the extracted offer and reports its status");
 
             var expander = Visuals<Expander>(products).Single(item => Equals(item.Header, "Catalogue matches and decision"));
-            expander.IsExpanded = true;
+            Check(expander.IsExpanded && !Visuals<Expander>(products).Single(item => Equals(item.Header, "Similar offers")).IsExpanded,
+                "Catalogue opens by default while Similar offers stays collapsed");
             window.UpdateLayout();
             Pump();
             Button Button(string label) => Visuals<Button>(expander).Single(button => Equals(button.Content, label));
@@ -310,9 +311,9 @@ internal static class Program
             Check(Button("Reuse selected ProductID").IsEnabled, "Likely duplicate can be selected for reuse");
             Click(Button("Reuse selected ProductID"));
             Check(extracted.CatalogueReview?.Target?.ProductID == 130, "Reviewer reuse action records the selected ProductID");
-            Click(Button("Keep as separate product"));
+            Click(Button("Confirm new product"));
             Check(extracted.CatalogueReview?.Choice == ProductReviewChoice.KeepSeparate, "Reviewer keep-separate action records its decision");
-            Click(Button("Review later"));
+            Click(Button("Review later (local draft only)"));
             Check(extracted.CatalogueReview?.Choice == ProductReviewChoice.ReviewLater, "Reviewer review-later action records its decision");
 
             ((TextBox)window.FindName("FlyerValidFromInput")).Text = "2026-11-25";
@@ -417,25 +418,82 @@ internal static class Program
             change(changed);
             Check(!OfferIdentity.Candidates(changed, [prior]).Single().CanReuse, "Material promotion differences prevent reuse");
         }
-        var writes = new List<Offer>();
-        async Task<int?> Commit() => (await ReviewerOffer.CommitAsync(restored, restored.ToCatalogueProduct(), Create(), [catalogue],
-            _ => Task.FromResult(new List<Offer> { prior }), _ => throw new Exception("Unexpected product insert"),
-            offer => { writes.Add(offer); return Task.FromResult(300 + writes.Count); })).ReusedOfferId;
+        async Task<ReviewedOffer> Plan(IReadOnlyList<Product>? listing = null, List<Offer>? previous = null) =>
+            (await DuplicateDecisionGate.PlanAsync([restored], listing ?? [catalogue], _ => Create(),
+                _ => Task.FromResult(previous ?? [prior]))).Single();
 
-        Check(await Commit() == 208 && writes.Count == 0, "Confirmed equivalent offer bypasses the insert");
+        async Task Blocked(string expected)
+        {
+            try { await Plan(); }
+            catch (DuplicateDecisionException ex) when (ex.Message.Contains(expected))
+            {
+                Check(true, expected);
+                return;
+            }
+            throw new InvalidOperationException($"Expected gate refusal for {expected}");
+        }
+
+        var selected = ProductIdentity.FindCandidates(restored.ToCatalogueProduct(), [catalogue]).Single();
+        restored.CatalogueLookup = MatchLookup.Current;
+        restored.CatalogueCandidates = [selected];
+        restored.CatalogueReview = null;
+        restored.OfferReview = null;
+        Check(restored.DuplicateBadge == MatchBadge.Pending, "Likely product is orange while undecided");
+        await Blocked("likely product duplicate");
+        restored.CatalogueCandidates = [];
+        Check(restored.DuplicateBadge == MatchBadge.Neutral && (await Plan([])).ProductID is null,
+            "Successful lookup without a likely match is neutral and can Commit");
+        restored.CatalogueReview = CatalogueReviewDecision.For(restored, ProductReviewChoice.ReviewLater);
+        await saver.UpdateSavedExtractionAsync(saved.Id, [restored]);
+        restored = (await new SqlCommitService(path).LoadProductsAsync(saved)).Single();
+        await Blocked("deferred product decision");
+        restored.CatalogueLookup = MatchLookup.Unavailable;
+        Check(restored.DuplicateBadge == MatchBadge.Warning
+            && DuplicateDecisionGate.ClassicAction(restored) == ClassicCraterAction.Recheck,
+            "Offline status blocks generation while allowing a local draft");
+
+        restored.CatalogueLookup = MatchLookup.Current;
+        restored.CatalogueCandidates = [selected];
+        restored.CatalogueReview = CatalogueReviewDecision.For(restored, ProductReviewChoice.ReuseExisting, selected);
+        Check(DuplicateDecisionGate.ClassicAction(restored) == ClassicCraterAction.Reuse,
+            "Confirmed existing product routes Classic Crater to catalogue artwork");
+        await Blocked("likely offer duplicate");
+        restored.ConfirmedOfferID = prior.ID;
+        restored.ConfirmedOfferContext = DuplicateDecisionGate.OfferContext(Create());
+        restored.OfferReview = OfferReviewChoice.ReuseExisting;
+        await saver.UpdateSavedExtractionAsync(saved.Id, [restored]);
+        restored = (await new SqlCommitService(path).LoadProductsAsync(saved)).Single();
+        var plan = await Plan();
+        Check(plan.ProductID == 216 && plan.OfferID == 208, "Saved explicit ProductID and equivalent OfferID are reused");
+        var productsCreated = 0;
+        var offersCreated = new List<int>();
+        Task<int> InsertProduct(Product _) { productsCreated++; return Task.FromResult(301); }
+        Task<int> InsertOffer(Offer offer) { offersCreated.Add(offer.ProductID); return Task.FromResult(401); }
+        await plan.PersistAsync(InsertProduct, InsertOffer);
+        Check(productsCreated == 0 && offersCreated.Count == 0, "Offer reuse invokes neither write delegate");
         restored.Promotion = "Bonus cookware credit for two packs";
-        Check(await Commit() is null && writes.Count == 1, "Changed bonus terms preserve a new offer");
+        await Blocked("offer decision is stale");
         restored.Promotion = card.Promotion;
         restored.OfferReview = OfferReviewChoice.KeepDistinct;
-        Check(await Commit() is null && writes.Count == 2, "Keep distinct inserts an otherwise matching offer");
+        restored.ConfirmedOfferContext = DuplicateDecisionGate.OfferContext(Create());
+        plan = await Plan();
+        Check(plan.ProductID == 216 && plan.OfferID is null && plan.Offer.MemberPrice == 34m
+            && plan.Offer.MultiBuyQuantity == 2, "Explicit distinct offer keeps terms and existing ProductID");
+        await plan.PersistAsync(InsertProduct, InsertOffer);
+        Check(productsCreated == 0 && offersCreated.SequenceEqual([216]), "Product reuse bypasses product and artwork creation");
         restored.OfferReview = OfferReviewChoice.ReviewLater;
-        Check(await Commit() is null && writes.Count == 3, "Review later preserves the offer");
-        Check(writes.All(offer => offer.ProductID == 216 && offer.ValidFrom == new DateTime(2026, 11, 25)
-            && offer.ValidTo == new DateTime(2026, 12, 1) && offer.MemberOnlyFlag == true && offer.MemberPrice == 34m
-            && offer.MultiBuyQuantity == 2 && offer.MultiBuyPrice == 68m && offer.PromoText!.Contains("cookware")),
-            "Date, bonus, membership and multi-buy details reach the offer writer");
+        await Blocked("deferred offer decision");
+        restored.OfferReview = null;
+        restored.CatalogueLookup = MatchLookup.Current;
+        restored.CatalogueReview = CatalogueReviewDecision.For(restored, ProductReviewChoice.KeepSeparate);
+        Check(restored.DuplicateBadge == MatchBadge.Confirmed
+            && DuplicateDecisionGate.ClassicAction(restored) == ClassicCraterAction.Generate, "Confirmed new product is green and generation eligible");
+        plan = await Plan();
+        await plan.PersistAsync(InsertProduct, InsertOffer);
+        Check(plan.ProductID is null && productsCreated == 1 && offersCreated.SequenceEqual([216, 301]), "Confirmed new product creates one product and its offer");
+        restored.Brand = "Changed brand";
+        await Blocked("product decision is stale");
     }
-
     private static void CheckThemes(MainWindow window, string settings)
     {
         Check(!File.Exists(settings) && ReviewerTheme.ChoiceFor(window) == ReviewerThemeChoice.Dark

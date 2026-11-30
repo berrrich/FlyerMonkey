@@ -9,6 +9,7 @@ namespace FlyerMonkey.Reviewer.Windows;
 public partial class ClassicImageEditorWindow : Window
 {
     private readonly ClassicArtworkWorkflow _workflow;
+    private readonly ExtractedProduct _product;
     private readonly CancellationToken _lifetime;
     private readonly Func<string,bool,OperationSession?>? _begin;
     private readonly Func<CancellationToken>? _parentCancellation;
@@ -20,17 +21,14 @@ public partial class ClassicImageEditorWindow : Window
         Func<string,bool,OperationSession?>? begin = null, Func<CancellationToken>? parentCancellation = null, ArtworkArchive? archive = null)
     {
         InitializeComponent();
+        _product = product;
         _lifetime = lifetime; _begin = begin; _parentCancellation = parentCancellation;
         _workflow = new ClassicArtworkWorkflow(product, archive ?? new ArtworkArchive(imageFolder, generate == null ? "OpenAI / gpt-image-1.5" : "Injected provider"), generate ?? ((prompt, token) => new ClassicImageGenerationService().GenerateImageAsync(prompt, token)));
         ProductHeading.Text = product.ProductName;
-        if (!string.IsNullOrWhiteSpace(product.ImageFilePath) && File.Exists(product.ImageFilePath))
-        {
-            try { OriginalImage.Source = Decode(File.ReadAllBytes(product.ImageFilePath)); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException or InvalidOperationException)
-            { StatusText.Text = "The working image could not be previewed. Its reference is kept until replacement is accepted."; }
-        }
+        OriginalImage.ImagePath = product.ImageFilePath;
         Closed += (_, _) => { _closed = true; _workflow.Close(); _generation?.Cancel(); };
     }
+    private void RetryImage_Click(object sender, RoutedEventArgs e) => OriginalImage.Reload();
     private static BitmapImage Decode(byte[] bytes)
     {
         using var stream = new MemoryStream(bytes); var image = new BitmapImage();
@@ -39,6 +37,9 @@ public partial class ClassicImageEditorWindow : Window
     private async void Generate_Click(object sender,RoutedEventArgs e)
     {
         if(_generation!=null)return;
+        var description = ClassicDescriptionWindow.Request(this, _product, Instructions.Text);
+        if (description is null || _closed) return;
+        Instructions.Text = description;
         using var operation = _begin?.Invoke("Generating Crater image",true);
         if(_begin!=null && operation==null)return;
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime,_parentCancellation?.Invoke()??CancellationToken.None);
@@ -46,7 +47,8 @@ public partial class ClassicImageEditorWindow : Window
         StatusText.Text="Generating correction proposal. The current working image is unchanged.";
         try
         {
-            await _workflow.GenerateAsync(Instructions.Text,false,cancellation.Token, operation == null ? null : operation.Report);
+            await _workflow.GenerateAsync(description, cancellation.Token, operation == null ? null : operation.Report,
+                origin: "Edit Image proposal");
             operation?.Success("Correction proposal archived. Accept or reject it; current working image is unchanged.");
             if(_closed)return;
             ProposedImage.Source=Decode(File.ReadAllBytes(_workflow.ProposedPath!));AcceptButton.IsEnabled=true;
@@ -67,5 +69,25 @@ public partial class ClassicImageEditorWindow : Window
         catch(Exception ex){operation?.Fail(ex.Message);if(!_closed){StatusText.Text=ex.Message;AcceptButton.IsEnabled=_workflow.HasProposal;GenerateButton.IsEnabled=RejectButton.IsEnabled=true;}}
     }
     private void CancelGeneration_Click(object sender,RoutedEventArgs e)=>_generation?.Cancel();
-    private void Reject_Click(object sender,RoutedEventArgs e){_workflow.Close();DialogResult=false;}
+    private async void Reject_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_workflow.HasProposal) { DialogResult = false; return; }
+        GenerateButton.IsEnabled = AcceptButton.IsEnabled = RejectButton.IsEnabled = false;
+        try
+        {
+            await _workflow.RejectAsync();
+            if (_closed) return;
+            ProposedImage.Source = null;
+            StatusText.Text = "Proposal rejected and archived. Describe the correct appearance before trying again.";
+            Instructions.Focus();
+        }
+        catch (IOException)
+        {
+            if (!_closed) StatusText.Text = "The current image was kept. Rejection could not be recorded.";
+        }
+        finally
+        {
+            if (!_closed) GenerateButton.IsEnabled = RejectButton.IsEnabled = true;
+        }
+    }
 }

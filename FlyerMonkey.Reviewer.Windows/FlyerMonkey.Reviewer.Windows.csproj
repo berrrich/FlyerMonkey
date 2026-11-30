@@ -26,7 +26,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Folder Include="Assets\Images\" />
+    <Resource Include="..\FlyerMonkey\FlyerMonkey.Shared\wwwroot\images\product-placeholder.png" Link="Assets\Images\product-placeholder.png" />
   </ItemGroup>
 
 </Project>

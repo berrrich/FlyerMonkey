@@ -3,6 +3,7 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json.Serialization;
 using SQLServerConnection.Data;
+using FlyerMonkey.Reviewer.Windows.Services;
 
 namespace FlyerMonkey.Reviewer.Windows.Models;
 
@@ -13,7 +14,7 @@ public class ExtractedProduct : INotifyPropertyChanged, IDataErrorInfo
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsCraterGenerating { get => _isCraterGenerating; set { SetField(ref _isCraterGenerating, value); PropertyChanged?.Invoke(this,new PropertyChangedEventArgs(nameof(CanCrater))); } }
     [System.Text.Json.Serialization.JsonIgnore]
-    public bool CanCrater => !IsCraterGenerating;
+    public bool CanCrater => !IsCraterGenerating && ClassicProposalPath is null;
     [System.Text.Json.Serialization.JsonIgnore]
     public string CraterStatus { get => _craterStatus; set => SetField(ref _craterStatus,value); }
     [System.Text.Json.Serialization.JsonIgnore]
@@ -22,6 +23,10 @@ public class ExtractedProduct : INotifyPropertyChanged, IDataErrorInfo
     public bool HasErrors => !string.IsNullOrEmpty(Error);
     public string this[string field] => Services.ProductValidationService.FieldError(this, field) ?? "";
     public event PropertyChangedEventHandler? PropertyChanged;
+    [JsonInclude]
+    public Guid SubjectID { get; internal set; } = Guid.NewGuid();
+    [JsonExtensionData]
+    public Dictionary<string, System.Text.Json.JsonElement>? AdditionalExtractionData { get; set; }
     public string? ArtworkId { get; set; }
     public string? PackSizeEvidence { get; set; }
     public bool PackSizeManuallyCorrected { get; set; }
@@ -36,6 +41,8 @@ public class ExtractedProduct : INotifyPropertyChanged, IDataErrorInfo
     [JsonIgnore]
     public bool CanEditOffer { get; set; } = true;
     public int? ConfirmedOfferID { get; set; }
+    public string? ConfirmedOfferContext { get; set; }
+    [JsonIgnore] public string? CheckedOfferContext { get; set; }
     private OfferReviewChoice? _offerReview;
     public OfferReviewChoice? OfferReview
     {
@@ -44,6 +51,7 @@ public class ExtractedProduct : INotifyPropertyChanged, IDataErrorInfo
         {
             SetField(ref _offerReview, value);
             PropertyChanged?.Invoke(this, new(nameof(OfferDecisionText)));
+            NotifyMatchDecision();
         }
     }
     [JsonIgnore]
@@ -51,7 +59,7 @@ public class ExtractedProduct : INotifyPropertyChanged, IDataErrorInfo
     {
         OfferReviewChoice.ReuseExisting => $"Reuse OfferID {ConfirmedOfferID} if still equivalent at commit",
         OfferReviewChoice.KeepDistinct => "Keep as distinct offer",
-        OfferReviewChoice.ReviewLater => "Review later. Commit saves this offer separately.",
+        OfferReviewChoice.ReviewLater => "Offer review deferred. Resolve it before Commit.",
         _ => ""
     };
     private IReadOnlyList<OfferCandidate> _similarOffers = [];
@@ -70,6 +78,8 @@ public class ExtractedProduct : INotifyPropertyChanged, IDataErrorInfo
     {
         OfferPreviewVersion++;
         SimilarOffers = [];
+        CheckedOfferContext = null;
+        OfferLookup = MatchLookup.Unchecked;
         OfferMatchStatus = "Check offers after confirming the flyer dates.";
     }
 
@@ -81,18 +91,19 @@ public class ExtractedProduct : INotifyPropertyChanged, IDataErrorInfo
         {
             SetField(ref _catalogueReview, value);
             PropertyChanged?.Invoke(this, new(nameof(CatalogueDecisionText)));
+            NotifyMatchDecision();
         }
     }
 
     [JsonIgnore]
     public string CatalogueDecisionText => CatalogueReview?.Choice switch
     {
-        ProductReviewChoice.ReuseExisting when !CatalogueReview.AppliesTo(this) =>
-            "Product details changed. Confirm reuse again or commit as separate.",
+        ProductReviewChoice.ReuseExisting or ProductReviewChoice.KeepSeparate when !CatalogueReview.AppliesTo(this) =>
+            "Product details changed. Recheck and confirm your decision.",
         ProductReviewChoice.ReuseExisting => $"Reuse ProductID {CatalogueReview.Target?.ProductID}",
         ProductReviewChoice.KeepSeparate => "Keep as separate product",
-        ProductReviewChoice.ReviewLater => "Review later. Commit creates a separate product.",
-        _ => "Automatic matching at commit"
+        ProductReviewChoice.ReviewLater => "Product review deferred. Resolve it before Commit.",
+        _ => "No explicit product decision"
     };
 
     private IReadOnlyList<CatalogueCandidate> _catalogueCandidates = [];
@@ -100,7 +111,53 @@ public class ExtractedProduct : INotifyPropertyChanged, IDataErrorInfo
     public IReadOnlyList<CatalogueCandidate> CatalogueCandidates
     {
         get => _catalogueCandidates;
-        set => SetField(ref _catalogueCandidates, value);
+        set { SetField(ref _catalogueCandidates, value); NotifyMatchDecision(); }
+    }
+
+    private MatchLookup _catalogueLookup;
+    private MatchLookup _offerLookup;
+    [JsonIgnore] public MatchLookup CatalogueLookup { get => _catalogueLookup; set { SetField(ref _catalogueLookup, value); NotifyMatchDecision(); } }
+    [JsonIgnore] public MatchLookup OfferLookup { get => _offerLookup; set { SetField(ref _offerLookup, value); NotifyMatchDecision(); } }
+    [JsonIgnore]
+    public MatchBadge DuplicateBadge
+    {
+        get
+        {
+            if (CatalogueLookup is MatchLookup.Unavailable or MatchLookup.Unchecked ||
+                (CatalogueReview is { Choice: ProductReviewChoice.ReuseExisting or ProductReviewChoice.KeepSeparate } && !CatalogueReview.AppliesTo(this)) ||
+                (CatalogueLookup == MatchLookup.Current && CatalogueReview?.Choice == ProductReviewChoice.ReuseExisting &&
+                    DuplicateDecisionGate.ClassicAction(this) == ClassicCraterAction.Recheck) ||
+                OfferLookup == MatchLookup.Unavailable ||
+                ((OfferReview == OfferReviewChoice.ReuseExisting ||
+                  (OfferReview == OfferReviewChoice.KeepDistinct && CatalogueReview?.Choice != ProductReviewChoice.KeepSeparate)) &&
+                    (CheckedOfferContext is null || CheckedOfferContext != ConfirmedOfferContext ||
+                     (OfferReview == OfferReviewChoice.ReuseExisting && !SimilarOffers.Any(offer => offer.CanReuse && offer.OfferID == ConfirmedOfferID)))))
+                return MatchBadge.Warning;
+            if (CatalogueReview?.Choice == ProductReviewChoice.ReviewLater || OfferReview == OfferReviewChoice.ReviewLater ||
+                (CatalogueReview?.Choice is null or ProductReviewChoice.Automatic &&
+                 CatalogueCandidates.Any(candidate => candidate.Relationship == ProductRelationship.LikelyDuplicate)) ||
+                (OfferReview is null && SimilarOffers.Any(offer => offer.CanReuse)))
+                return MatchBadge.Pending;
+            return CatalogueLookup == MatchLookup.Current &&
+                (CatalogueReview?.Choice is ProductReviewChoice.ReuseExisting or ProductReviewChoice.KeepSeparate)
+                ? MatchBadge.Confirmed : MatchBadge.Neutral;
+        }
+    }
+    [JsonIgnore]
+    public string DuplicateBadgeText => DuplicateBadge switch
+    {
+        MatchBadge.Pending => "Duplicate decision required",
+        MatchBadge.Confirmed => "Product decision confirmed",
+        MatchBadge.Warning => "Match lookup unavailable or needs recheck",
+        _ when CatalogueLookup == MatchLookup.Checking => "Checking catalogue…",
+        _ when OfferLookup == MatchLookup.Checking => "Checking similar offers…",
+        _ => "No likely match"
+    };
+
+    private void NotifyMatchDecision()
+    {
+        PropertyChanged?.Invoke(this, new(nameof(DuplicateBadge)));
+        PropertyChanged?.Invoke(this, new(nameof(DuplicateBadgeText)));
     }
 
     private string _catalogueStatus = "Catalogue matches have not been checked.";
@@ -164,6 +221,8 @@ public class ExtractedProduct : INotifyPropertyChanged, IDataErrorInfo
         if (EqualityComparer<T>.Default.Equals(field, value)) return;
         SetField(ref field, value, propertyName);
         CatalogueCandidates = [];
+        CatalogueLookup = MatchLookup.Unchecked;
+        CatalogueStatus = "Product details changed. Check catalogue matches again.";
         InvalidateOfferMatches();
         CatalogueStatus = "Check catalogue matches for the current product details.";
         PropertyChanged?.Invoke(this, new(nameof(CatalogueDecisionText)));
@@ -186,7 +245,23 @@ public class ExtractedProduct : INotifyPropertyChanged, IDataErrorInfo
     [System.Text.Json.Serialization.JsonIgnore]
     public bool HasImage => !string.IsNullOrWhiteSpace(ImageFilePath);
     [System.Text.Json.Serialization.JsonIgnore]
-    public string ImageActionText => "Crater It!";
+    public string ImageActionText => "Classic Crater";
+    private string? _classicProposalPath;
+    [JsonIgnore]
+    public string? ClassicProposalPath
+    {
+        get => _classicProposalPath;
+        set
+        {
+            if (_classicProposalPath == value) return;
+            SetField(ref _classicProposalPath, value);
+            PropertyChanged?.Invoke(this, new(nameof(ClassicProposalVisibility)));
+            PropertyChanged?.Invoke(this, new(nameof(CanCrater)));
+        }
+    }
+    [JsonIgnore]
+    public System.Windows.Visibility ClassicProposalVisibility => ClassicProposalPath is null
+        ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
     private string? _imageFilePath;
 
     public string? ImageFilePath

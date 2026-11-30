@@ -20,6 +20,7 @@ public class ExtractionSaveService
         IEnumerable<ExtractedProduct> products)
     {
         var productList = products.ToList();
+        ExtractionIdentity.Validate(productList);
         foreach (var product in productList)
         {
             ProductValidationService.SanitizeProduct(product);
@@ -164,6 +165,7 @@ public class ExtractionSaveService
     IEnumerable<ExtractedProduct> products)
     {
         var productList = products.ToList();
+        ExtractionIdentity.Validate(productList);
 
         foreach (var product in productList)
         {
@@ -219,6 +221,7 @@ public class ExtractionSaveService
     IEnumerable<ExtractedProduct> products)
     {
         var productList = products.ToList();
+        ExtractionIdentity.Validate(productList);
 
         foreach (var product in productList)
         {

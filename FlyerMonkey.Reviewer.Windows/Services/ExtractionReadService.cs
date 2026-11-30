@@ -1,6 +1,5 @@
 ﻿using Microsoft.Data.Sqlite;
 using FlyerMonkey.Reviewer.Windows.Models;
-using System.Text.Json;
 
 namespace FlyerMonkey.Reviewer.Windows.Services;
 
@@ -120,7 +119,7 @@ public sealed class ExtractionReadService
         var command = connection.CreateCommand();
 
         command.CommandText = """
-        SELECT ExtractedJson
+        SELECT ID, ExtractedJson
         FROM ExtractionRuns
         WHERE FlyerFileName = $flyerFileName
           AND PageFileName = $pageFileName
@@ -137,16 +136,13 @@ public sealed class ExtractionReadService
             "$pageFileName",
             pageFileName);
 
-        var result =
-            await command.ExecuteScalarAsync();
-
-        if (result is not string json ||
-            string.IsNullOrWhiteSpace(json))
+        using var reader = await command.ExecuteReaderAsync();
+        if (!await reader.ReadAsync() || reader.IsDBNull(1) || string.IsNullOrWhiteSpace(reader.GetString(1)))
         {
             return null;
         }
 
-        return JsonSerializer.Deserialize<List<ExtractedProduct>>(json);
+        return ExtractionIdentity.Read(reader.GetInt64(0), reader.GetString(1));
     }
 
     public async Task<(string From, string To)?> GetFlyerDatesAsync(string retailer, string flyerFileName)

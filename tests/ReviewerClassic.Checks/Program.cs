@@ -148,6 +148,39 @@ try
     var client = new BlobServiceClient(new Uri("https://offline.invalid/"), options);
     var ex = await Fails(() => new ProductImageUploadService(client).UploadAsync(path), "Azure Blob upload");
     Check(ex.Message.Contains("404") && ex.Message.Contains("ContainerNotFound"), "Safe Blob status and code");
+    var puts = new HashSet<string>(StringComparer.Ordinal);
+    var realDigest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(jpeg)).ToLowerInvariant();
+    var expectedKey = $"product-images/versions/sha256/{realDigest}.jpg";
+    var returnWrongBytes = false;
+    using var versionHandler = new FakeHandler(request =>
+    {
+        var key = request.RequestUri!.AbsolutePath.TrimStart('/');
+        if (request.Method == HttpMethod.Get)
+        {
+            var content = new ByteArrayContent(returnWrongBytes ? new byte[jpeg.Length] : jpeg);
+            content.Headers.ContentLength = jpeg.Length;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+        }
+        Check(request.Method == HttpMethod.Put && request.Headers.IfNoneMatch.Single().Tag == "*",
+            "Version upload is create-only");
+        if (puts.Add(key))
+            return new HttpResponseMessage(HttpStatusCode.Created);
+        var conflict = new HttpResponseMessage(HttpStatusCode.PreconditionFailed);
+        conflict.Headers.Add("x-ms-error-code", "ConditionNotMet");
+        return conflict;
+    });
+    using var versionHttp = new HttpClient(versionHandler);
+    var versionOptions = new BlobClientOptions { Transport = new HttpClientTransport(versionHttp) };
+    versionOptions.Retry.MaxRetries = 0;
+    var uploader = new ProductImageUploadService(new BlobServiceClient(new Uri("https://offline.invalid/"), versionOptions));
+    Check(await uploader.UploadAsync(path) == expectedKey, "New Blob key pins its content hash");
+    Check(await uploader.UploadAsync(path) == expectedKey && puts.Count == 1, "Replay verifies and reuses the existing Blob");
+    returnWrongBytes = true;
+    await Fails(() => uploader.UploadAsync(path), "does not match its version key");
+    var changedBytes = jpeg.Concat(new byte[] { 1 }).ToArray();
+    File.WriteAllBytes(path, changedBytes);
+    Check(await uploader.UploadAsync(path) != expectedKey && puts.Count == 2 && puts.Contains(expectedKey),
+        "Changed bytes use a different Blob key and preserve the old key");
 }
 finally
 {

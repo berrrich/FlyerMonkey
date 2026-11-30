@@ -1,6 +1,5 @@
 ﻿using FlyerMonkey.Reviewer.Windows.Models;
 using Microsoft.Data.Sqlite;
-using System.Text.Json;
 
 namespace FlyerMonkey.Reviewer.Windows.Services;
 
@@ -16,6 +15,9 @@ public class SqlCommitService
 
     public async Task<List<ExtractedProduct>> LoadProductsAsync(
         SavedExtraction saved)
+        => ExtractionIdentity.Read(saved.Id, await LoadSnapshotAsync(saved.Id));
+
+    public async Task<string> LoadSnapshotAsync(long id)
     {
         using var connection =
             new SqliteConnection(_sqliteConnectionString);
@@ -32,7 +34,7 @@ public class SqlCommitService
 
         command.Parameters.AddWithValue(
             "$id",
-            saved.Id);
+            id);
 
         var json =
             await command.ExecuteScalarAsync() as string;
@@ -43,24 +45,17 @@ public class SqlCommitService
                 "Saved extraction JSON was not found.");
         }
 
-        var products =
-            JsonSerializer.Deserialize<List<ExtractedProduct>>(
-                json,
-                new JsonSerializerOptions
-                {
-                    PropertyNameCaseInsensitive = true
-                });
-
-        return products ?? new List<ExtractedProduct>();
+        return json;
     }
-    public async Task ClaimAsync(long id)
+    public async Task ClaimAsync(long id, string? expectedJson = null)
     {
         using var connection = new SqliteConnection(_sqliteConnectionString);
         await connection.OpenAsync();
         using var command = connection.CreateCommand();
-        command.CommandText = "UPDATE ExtractionRuns SET Status = 'Committing' WHERE ID = $id AND Status = 'Saved' AND NOT EXISTS (SELECT 1 FROM ExtractionRuns other WHERE other.ID <> $id AND other.Retailer = ExtractionRuns.Retailer AND other.FlyerFileName = ExtractionRuns.FlyerFileName AND other.PageFileName = ExtractionRuns.PageFileName AND other.Status <> 'Saved');";
+        command.CommandText = "UPDATE ExtractionRuns SET Status = 'Committing' WHERE ID = $id AND Status = 'Saved' AND ($json IS NULL OR ExtractedJson = $json) AND NOT EXISTS (SELECT 1 FROM ExtractionRuns other WHERE other.ID <> $id AND other.Retailer = ExtractionRuns.Retailer AND other.FlyerFileName = ExtractionRuns.FlyerFileName AND other.PageFileName = ExtractionRuns.PageFileName AND other.Status <> 'Saved');";
         command.Parameters.AddWithValue("$id", id);
-        if (await command.ExecuteNonQueryAsync() != 1) throw new InvalidOperationException("Batch already claimed or committed. Reconcile its outcome before retrying.");
+        command.Parameters.AddWithValue("$json", (object?)expectedJson ?? DBNull.Value);
+        if (await command.ExecuteNonQueryAsync() != 1) throw new InvalidOperationException("Batch changed, was claimed, or was committed. Reload and check its state.");
     }
     public async Task MarkCommittedAsync(long extractionRunId)
     {

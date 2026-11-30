@@ -103,6 +103,8 @@ namespace FlyerMonkey.Reviewer.Windows
         protected override void OnClosed(EventArgs e)
         {
             _windowClosed = true; _processingCancellation?.Cancel(); _progressTimer?.Stop();
+            foreach (var proposal in _classicProposals.Values) proposal.Close();
+            _classicProposals.Clear();
             SelectedPageReview.Dispose();
             _windowLifetime.Cancel();
             _windowLifetime.Dispose();
@@ -111,6 +113,7 @@ namespace FlyerMonkey.Reviewer.Windows
         private bool _processing;
         private static readonly SemaphoreSlim ImageRequests = new(2, 2);
         private readonly Dictionary<ExtractedProduct, CancellationTokenSource> _craterJobs = new();
+        private readonly Dictionary<ExtractedProduct, ClassicArtworkWorkflow> _classicProposals = new();
         private async Task<byte[]> GenerateLimitedAsync(string prompt, CancellationToken token, Action? started = null)
         {
             await ImageRequests.WaitAsync(token);
@@ -184,6 +187,20 @@ namespace FlyerMonkey.Reviewer.Windows
             return bitmap;
         }
         private readonly ObservableCollection<ExtractedProduct> _products = new();
+        private void PageList_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+        {
+            const int wheelNotch = 120;
+            if (e.StylusDevice != null || e.Delta == 0 || e.Delta % wheelNotch != 0 ||
+                FindVisualChild<ScrollViewer>(PageList) is not { } scrollViewer)
+                return;
+
+            for (var notch = 0; notch < Math.Abs(e.Delta / wheelNotch); notch++)
+            {
+                if (e.Delta > 0) scrollViewer.LineUp();
+                else scrollViewer.LineDown();
+            }
+            e.Handled = true;
+        }
         private void ProductList_PreviewMouseWheel(
     object sender,
     MouseWheelEventArgs e)
@@ -625,7 +642,7 @@ namespace FlyerMonkey.Reviewer.Windows
 
             ProductList.SelectedItem = product;
 
-            // Temporary lookup list, matching Azure SQL.
+            // Reviewer stores its selected labels in the existing offer JSON column.
             var promotionTypes = new[]
             {
         "Standard special",
@@ -635,6 +652,7 @@ namespace FlyerMonkey.Reviewer.Windows
         "Multi-buy",
         "Member-only",
         "Bonus quantity",
+        "Rewards / Bonus Points",
         "Everyday low price",
         "Other / Unclassified"
     };
@@ -765,6 +783,9 @@ namespace FlyerMonkey.Reviewer.Windows
                 errors.Add("Flyer and page names are too long to store the offer source.");
             if (string.IsNullOrWhiteSpace(saved.Retailer)) errors.Add("Retailer is required.");
             if (string.IsNullOrWhiteSpace(saved.PageFileName)) errors.Add("Source page is required.");
+            foreach (var card in currentProducts.Where(card => card.CatalogueReview?.Choice == ProductReviewChoice.ReviewLater ||
+                card.OfferReview == OfferReviewChoice.ReviewLater || card.DuplicateBadge == MatchBadge.Pending))
+                errors.Add($"{card.ProductName}: resolve the product or offer match decision before Commit.");
             if (errors.Count > 0) { ShowMessage(string.Join("\n", errors), "Fix errors before Commit"); return; }
             var confirm = ShowMessage(
                 $"Commit {saved.ProductCount} products from {saved.PageFileName} to SQL?",
@@ -778,7 +799,7 @@ namespace FlyerMonkey.Reviewer.Windows
             // Existing try block continues here...
 
 
-            bool sqlPersisted = false, acknowledged = false;
+            bool claimed = false, sqlPersisted = false, acknowledged = false;
             string completedSummary = "SQL batch persisted.";
             try
             {
@@ -790,7 +811,8 @@ namespace FlyerMonkey.Reviewer.Windows
 
                 StoreFlyerDates(currentProducts);
                 await new ExtractionSaveService(sqlitePath).UpdateSavedExtractionAsync(saved.Id, currentProducts);
-                var products = await commitService.LoadProductsAsync(saved);
+                var snapshot = await commitService.LoadSnapshotAsync(saved.Id);
+                var products = ExtractionIdentity.Read(saved.Id, snapshot);
 
                 var sqlConnectionString =
     Environment.GetEnvironmentVariable(
@@ -829,63 +851,39 @@ var blobConnectionString =
                         retailerId.Value,
                         "Butler");
 
-                await commitService.ClaimAsync(saved.Id);
+                await using var sqlBatch = await ReviewerSqlBatch.OpenAsync(sqlConnectionString);
+                var catalogue = await sqlBatch.LoadCatalogueForMatchingAsync();
+                var plans = await DuplicateDecisionGate.PlanAsync(products, catalogue,
+                    card => ReviewerOffer.Create(card, retailerId.Value, retailerLocationId,
+                        saved.FlyerFileName, saved.PageFileName, saved.PageNumber, validFrom, validTo),
+                    id => sqlBatch.LoadOffersForMatchingAsync(id, retailerId.Value));
+                await commitService.ClaimAsync(saved.Id, snapshot);
+                claimed = true;
                 _activeCommitId = saved.Id;
                 saved.IsCommitActive = true;
                 saved.Status = "Committing";
-                await using var sqlBatch = await ReviewerSqlBatch.OpenAsync(sqlConnectionString);
-                var catalogue = await sqlBatch.LoadCatalogueForMatchingAsync();
-                var identityReviews = new List<string>();
                 var reusedCount = 0;
                 var addedCount = 0;
                 var reusedOfferCount = 0;
 
-                foreach (var extractedProduct in products)
+                foreach (var plan in plans)
                 {
-                    var product = extractedProduct.ToCatalogueProduct();
-
-                    var offer = ReviewerOffer.Create(extractedProduct, retailerId.Value, retailerLocationId,
-                        saved.FlyerFileName, saved.PageFileName, saved.PageNumber, validFrom, validTo);
-                    var (productId, match, reusedOfferId) = await ReviewerOffer.CommitAsync(
-                        extractedProduct, product, offer, catalogue,
-                        id => sqlBatch.LoadOffersForMatchingAsync(id, retailerId.Value), async newProduct =>
-                        {
-                            if (!string.IsNullOrWhiteSpace(extractedProduct.ImageFilePath))
-                                newProduct.ImageBlobPath = await imageUploadService.UploadAsync(extractedProduct.ImageFilePath);
-
-                            var id = await sqlBatch.AddProductAsync(newProduct);
-                            await sqlBatch.SaveProductCategoriesAsync(id,
-                                extractedProduct.PrimaryCategory ?? extractedProduct.Category,
-                                extractedProduct.Categories);
-                            return id;
-                        }, sqlBatch.AddOfferAsync);
-
-                    if (reusedOfferId.HasValue)
+                    await plan.PersistAsync(async product =>
+                    {
+                        var card = plan.Card;
+                        if (!string.IsNullOrWhiteSpace(card.ImageFilePath))
+                            product.ImageBlobPath = await imageUploadService.UploadAsync(card.ImageFilePath);
+                        var id = await sqlBatch.AddProductAsync(product);
+                        await sqlBatch.SaveProductCategoriesAsync(id, card.PrimaryCategory ?? card.Category, card.Categories);
+                        return id;
+                    }, sqlBatch.AddOfferAsync);
+                    if (plan.OfferID.HasValue)
                     {
                         reusedOfferCount++;
                         continue;
                     }
-                    if (extractedProduct.OfferReview == OfferReviewChoice.ReuseExisting)
-                        identityReviews.Add($"{product.Name}: the confirmed offer could not be verified. A separate offer was saved.");
-                    else if (extractedProduct.OfferReview == OfferReviewChoice.ReviewLater)
-                        identityReviews.Add($"{product.Name}: a separate offer was saved for later review.");
-
-                    if (match.ReuseId.HasValue)
+                    if (plan.ProductID.HasValue)
                         reusedCount++;
-                    else
-                    {
-                        product.ID = productId;
-                        catalogue.Add(product);
-                    }
-
-                    var reviewChoice = extractedProduct.CatalogueReview?.Choice;
-                    if (reviewChoice == ProductReviewChoice.ReuseExisting && match.ReuseId is null)
-                        identityReviews.Add($"Product {productId} ({product.Name}) was saved separately. The confirmed catalogue match is no longer valid.");
-                    else if (reviewChoice == ProductReviewChoice.ReviewLater)
-                        identityReviews.Add($"Product {productId} ({product.Name}) was saved separately for later review.");
-                    else if (reviewChoice != ProductReviewChoice.KeepSeparate && match.NeedsReview)
-                        identityReviews.Add($"Product {productId} ({product.Name}) may match {string.Join(", ", match.CandidateIds)}.");
-
                     addedCount++;
                 }
                 await sqlBatch.CommitAsync();
@@ -894,8 +892,6 @@ var blobConnectionString =
                 saved.Status = "Committed";
                 acknowledged = true;
                 completedSummary = $"Inserted {addedCount} offers. Reused {reusedOfferCount} existing offers and reused catalogue products for {reusedCount} new offers.";
-                if (identityReviews.Count > 0)
-                    completedSummary += $" Catalogue review needed for {identityReviews.Count} products.";
                 processing.Report("SQL and SQLite persisted; refreshing the Reviewer...");
 
                 if (_selectedFlyer is not null)
@@ -905,19 +901,25 @@ var blobConnectionString =
 
                 await LoadSavedExtractionsAsync();
                 processing.Success(completedSummary);
-                if (identityReviews.Count > 0)
-                    ShowMessage(string.Join(Environment.NewLine, identityReviews), "Catalogue matches to review",
-                        MessageBoxButton.OK, MessageBoxImage.Information);
 
 
 
+            }
+            catch (DuplicateDecisionException ex)
+            {
+                processing.Fail(ex.Message);
+                ShowMessage(ex.Message + "\nYour draft is still saved locally.", "Resolve duplicate decisions",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                _ = RefreshCatalogueMatchesAsync(currentProducts);
             }
             catch (Exception ex)
             {
                 // Refresh durable state, including a claim acquired by another Reviewer.
                 try { await LoadSavedExtractionsAsync(); } catch { /* Keep the original failure visible. */ }
                 if (acknowledged) processing.Success(completedSummary + " Refresh issue: " + ex.Message);
-                else processing.Fail((sqlPersisted ? "SQL succeeded but SQLite acknowledgement failed. Recovery Required; do not retry. " : "Commit failed or is uncertain. Review recovery state; do not retry. ") + ex.Message);
+                else processing.Fail((sqlPersisted ? "SQL succeeded but SQLite acknowledgement failed. Recovery Required; do not retry. "
+                    : claimed ? "Commit failed or is uncertain. Review recovery state; do not retry. "
+                    : "Commit stopped before claiming the draft. Check the lookup or reload the draft. ") + ex.Message);
             }
             finally
             {
@@ -931,7 +933,11 @@ var blobConnectionString =
         private async void CraterItButton_Click(object sender, RoutedEventArgs e)
         {
             if (_windowClosed || _processing || !CanEditCurrentExtraction || sender is not Button button || button.Tag is not ExtractedProduct product
-                || !_products.Contains(product) || _craterJobs.ContainsKey(product)) return;
+                || !_products.Contains(product) || _craterJobs.ContainsKey(product) || _classicProposals.ContainsKey(product)) return;
+            if (!CanGenerateClassicCrater(product)) return;
+            var instructions = ClassicDescriptionWindow.Request(this, product);
+            if (instructions is null || _windowClosed || !_products.Contains(product)
+                || DuplicateDecisionGate.ClassicAction(product) != ClassicCraterAction.Generate) return;
             using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_windowLifetime.Token);
             _craterJobs.Add(product, cancellation);
             product.IsCraterGenerating = true; product.CraterStatus = "Queued";
@@ -940,17 +946,68 @@ var blobConnectionString =
             using var stopAssignment = cancellation.Token.Register(workflow.Close);
             try
             {
-                await Task.Run(() => workflow.GenerateAsync(null, true, cancellation.Token, deferAssignment: true));
+                await Task.Run(() => workflow.GenerateAsync(instructions, cancellation.Token));
                 cancellation.Token.ThrowIfCancellationRequested();
                 if (_windowClosed || !_products.Contains(product)) throw new OperationCanceledException();
-                // Assignment stays on WPF and targets the captured product, never a list index.
-                await Task.Run(() => workflow.AcceptAsync(async assign => { await Dispatcher.InvokeAsync(assign); }));
-                product.CraterStatus = "Complete — Save to persist";
+                _classicProposals.Add(product, workflow);
+                product.ClassicProposalPath = workflow.ProposedPath;
+                product.CraterStatus = "Proposal ready. Accept it or keep the current image.";
             }
             catch (Exception) when (cancellation.IsCancellationRequested) { product.CraterStatus = "Cancelled — provider cancellation uncertain; returned artwork retained in archive"; }
             catch (OperationCanceledException) { product.CraterStatus = "Cancelled — returned artwork retained in archive"; }
             catch (Exception ex) { product.CraterStatus = "Failed — " + ex.Message; }
-            finally { workflow.Close(); _craterJobs.Remove(product); product.IsCraterGenerating = false; }
+            finally
+            {
+                if (!_classicProposals.ContainsKey(product)) workflow.Close();
+                _craterJobs.Remove(product);
+                product.IsCraterGenerating = false;
+            }
+        }
+        private async void AcceptClassicProposal_Click(object sender, RoutedEventArgs e)
+        {
+            if (!CanEditCurrentExtraction || sender is not Button { Tag: ExtractedProduct product } ||
+                !_products.Contains(product) || !_classicProposals.TryGetValue(product, out var workflow)) return;
+            if (DuplicateDecisionGate.ClassicAction(product) != ClassicCraterAction.Generate)
+            {
+                product.CraterStatus = "Recheck the catalogue decision before accepting this proposal.";
+                return;
+            }
+            using var operation = BeginProcessing(false, "Accepting Classic Crater proposal");
+            if (operation == null) return;
+            try
+            {
+                await workflow.AcceptAsync();
+                ForgetClassicProposal(product);
+                product.CraterStatus = "Complete — Save to persist";
+                operation.Success("Proposal accepted. Save to persist the working image.");
+            }
+            catch (Exception ex)
+            {
+                product.CraterStatus = ex.Message;
+                operation.Fail(ex.Message);
+            }
+        }
+
+        private async void RejectClassicProposal_Click(object sender, RoutedEventArgs e)
+        {
+            if (_processing || !CanEditCurrentExtraction || sender is not Button { Tag: ExtractedProduct product } ||
+                !_classicProposals.TryGetValue(product, out var workflow)) return;
+            try
+            {
+                await workflow.RejectAsync();
+                product.CraterStatus = "Proposal rejected and archived. Use Edit Image to describe the correct appearance.";
+            }
+            catch (Exception ex)
+            {
+                product.CraterStatus = "Current image kept. Could not record rejection: " + ex.Message;
+            }
+            finally { ForgetClassicProposal(product); }
+        }
+
+        private void ForgetClassicProposal(ExtractedProduct product)
+        {
+            if (_classicProposals.Remove(product, out var workflow)) workflow.Close();
+            product.ClassicProposalPath = null;
         }
         private void CancelCrater_Click(object sender, RoutedEventArgs e)
         {
@@ -959,11 +1016,47 @@ var blobConnectionString =
         }
         private void EditImage_Click(object sender, RoutedEventArgs e)
         {
-            if (!CanEditCurrentExtraction || _processing || sender is not Button button || button.Tag is not ExtractedProduct product) return;
+            if (!CanEditCurrentExtraction || _processing || sender is not Button button || button.Tag is not ExtractedProduct product ||
+                _craterJobs.ContainsKey(product) || _classicProposals.ContainsKey(product)) return;
+            if (!CanGenerateClassicCrater(product)) return;
             var editor = new ClassicImageEditorWindow(product, _imageFolder, _windowLifetime.Token, (prompt,token) => GenerateLimitedAsync(prompt,token),
                 (name, cancellable) => BeginProcessing(cancellable,name), () => _processingCancellation?.Token ?? CancellationToken.None, _artworkArchive) { Owner = this };
             ReviewerTheme.Apply(editor, _theme);
             editor.ShowDialog();
+        }
+
+        private bool CanGenerateClassicCrater(ExtractedProduct product)
+        {
+            switch (DuplicateDecisionGate.ClassicAction(product))
+            {
+                case ClassicCraterAction.Generate:
+                    return true;
+                case ClassicCraterAction.Reuse:
+                    var productId = product.CatalogueReview!.Target!.ProductID;
+                    if (ShowMessage($"Reusing ProductID {productId} keeps its existing catalogue artwork. Open its current image?",
+                        "Reuse existing artwork", MessageBoxButton.YesNo) == MessageBoxResult.Yes)
+                    {
+                        try
+                        {
+                            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                                FlyerMonkey.Shared.Services.PublicApiClientRegistration.ProductImageUrl(productId))
+                            { UseShellExecute = true });
+                        }
+                        catch (System.ComponentModel.Win32Exception)
+                        {
+                            ShowMessage("The existing artwork preview could not be opened.", "Classic Crater");
+                        }
+                    }
+                    return false;
+                case ClassicCraterAction.Recheck:
+                    ShowMessage("Check catalogue matches before generating artwork. You can save the draft while the lookup is unavailable.",
+                        "Classic Crater", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return false;
+                default:
+                    ShowMessage("Resolve the product decision in Catalogue matches and any pending offer decision in Similar offers before generating artwork.",
+                        "Classic Crater", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return false;
+            }
         }
         private async void RemoveImage_Click(object sender, RoutedEventArgs e)
         {
@@ -973,21 +1066,26 @@ var blobConnectionString =
             catch(Exception ex) { processing.Fail(ex.Message); }
         }
 
+        private void RetryImage_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button { Tag: ProductThumbnail thumbnail })
+                thumbnail.Reload();
+        }
+
         private void ProductImage_Click(
     object sender,
     MouseButtonEventArgs e)
         {
-            if (sender is not Image image ||
+            if (sender is not ProductThumbnail { MissingVisibility: Visibility.Collapsed, Source: not null } image ||
                 image.DataContext is not ExtractedProduct product ||
-                string.IsNullOrWhiteSpace(product.ImageFilePath) ||
-                !File.Exists(product.ImageFilePath))
+                string.IsNullOrWhiteSpace(product.ImageFilePath))
             {
                 return;
             }
 
             var previewImage = new Image
             {
-                Source = new BitmapImage(new Uri(product.ImageFilePath)),
+                Source = image.Source,
                 Stretch = Stretch.Uniform,
                 Margin = new Thickness(10)
             };
@@ -1087,6 +1185,7 @@ var blobConnectionString =
                 product.CanCheckCatalogue = false;
                 product.InvalidateOfferMatches();
                 product.CatalogueCandidates = [];
+                product.CatalogueLookup = MatchLookup.Checking;
                 product.CatalogueStatus = "Checking Azure SQL catalogue…";
             }
 
@@ -1096,8 +1195,10 @@ var blobConnectionString =
                 if (_windowClosed) return;
                 foreach (var product in products.Where(_products.Contains))
                 {
+                    if (product.CatalogueLookup != MatchLookup.Checking) continue;
                     var candidates = ProductIdentity.FindCandidates(product.ToCatalogueProduct(), catalogue);
                     product.CatalogueCandidates = candidates;
+                    product.CatalogueLookup = MatchLookup.Current;
                     product.CatalogueStatus = candidates.Count == 0
                         ? "No catalogue candidates found."
                         : $"{candidates.Count} catalogue candidate(s). Select a result to inspect its details.";
@@ -1106,8 +1207,11 @@ var blobConnectionString =
             catch (Exception) when (_windowClosed) { }
             catch (Exception)
             {
-                foreach (var product in products.Where(_products.Contains))
+                foreach (var product in products.Where(product => _products.Contains(product) && product.CatalogueLookup == MatchLookup.Checking))
+                {
+                    product.CatalogueLookup = MatchLookup.Unavailable;
                     product.CatalogueStatus = "Catalogue lookup unavailable. You can continue editing and Save.";
+                }
             }
             finally
             {
@@ -1139,13 +1243,15 @@ var blobConnectionString =
         {
             if (_processing || !CanEditCurrentExtraction || sender is not Button { DataContext: ExtractedProduct product } button)
                 return;
-            if (button.Tag is ComboBox { SelectedItem: CatalogueCandidate { CanReuse: true } candidate }
+            if (product.CatalogueLookup == MatchLookup.Current &&
+                button.Tag is ComboBox { SelectedItem: CatalogueCandidate { CanReuse: true } candidate }
                 && product.CatalogueCandidates.Contains(candidate))
             {
                 product.CatalogueReview = CatalogueReviewDecision.For(product, ProductReviewChoice.ReuseExisting, candidate);
                 _ = RefreshOfferMatchesAsync(product, candidate);
             }
-            else if (button.Tag is ProductReviewChoice choice)
+            else if (button.Tag is ProductReviewChoice choice &&
+                (choice != ProductReviewChoice.KeepSeparate || product.CatalogueLookup == MatchLookup.Current))
                 product.CatalogueReview = CatalogueReviewDecision.For(product, choice);
         }
 
@@ -1218,6 +1324,7 @@ var blobConnectionString =
             }
 
             card.CanCheckOffers = false;
+            card.OfferLookup = MatchLookup.Checking;
             var previewVersion = card.OfferPreviewVersion;
             card.OfferMatchStatus = $"Checking offers for ProductID {productId}…";
             try
@@ -1227,7 +1334,9 @@ var blobConnectionString =
                 var proposed = ReviewerOffer.Create(card, retailerId, location, edition,
                     draft?.PageFileName ?? _selectedPage?.FileName ?? "", draft?.PageNumber ?? _selectedPage?.PageNumber ?? 0, start, end);
                 proposed.ProductID = productId.Value;
+                card.CheckedOfferContext = DuplicateDecisionGate.OfferContext(proposed);
                 card.SimilarOffers = OfferIdentity.Candidates(proposed, offers);
+                card.OfferLookup = MatchLookup.Current;
                 card.OfferMatchStatus = card.SimilarOffers.Count == 0 ? $"No similar offers for ProductID {productId}."
                     : $"{card.SimilarOffers.Count} similar offer(s) for ProductID {productId}. Select an offer to compare.";
             }
@@ -1235,7 +1344,10 @@ var blobConnectionString =
             catch (Exception)
             {
                 if (card.OfferPreviewVersion == previewVersion)
+                {
+                    card.OfferLookup = MatchLookup.Unavailable;
                     card.OfferMatchStatus = "Offer lookup unavailable. The draft can still be saved.";
+                }
             }
             finally { card.CanCheckOffers = true; }
         }
@@ -1254,15 +1366,20 @@ var blobConnectionString =
         private void OfferDecision_Click(object sender, RoutedEventArgs e)
         {
             if (_processing || !CanEditCurrentExtraction || sender is not Button { DataContext: ExtractedProduct card } button) return;
-            if (button.Tag is ComboBox { SelectedItem: OfferCandidate { CanReuse: true } candidate }
+            if (card.OfferLookup == MatchLookup.Current &&
+                button.Tag is ComboBox { SelectedItem: OfferCandidate { CanReuse: true } candidate }
                 && card.SimilarOffers.Contains(candidate))
             {
                 card.ConfirmedOfferID = candidate.OfferID;
+                card.ConfirmedOfferContext = card.CheckedOfferContext;
                 card.OfferReview = OfferReviewChoice.ReuseExisting;
             }
-            else if (button.Tag is OfferReviewChoice choice)
+            else if (button.Tag is OfferReviewChoice choice &&
+                (choice != OfferReviewChoice.KeepDistinct || card.OfferLookup == MatchLookup.Current ||
+                 (card.CatalogueReview is { Choice: ProductReviewChoice.KeepSeparate } decision && decision.AppliesTo(card))))
             {
                 card.ConfirmedOfferID = null;
+                card.ConfirmedOfferContext = choice == OfferReviewChoice.KeepDistinct ? card.CheckedOfferContext : null;
                 card.OfferReview = choice;
             }
         }
@@ -1557,6 +1674,8 @@ var blobConnectionString =
             _products.CollectionChanged += (_,_) => {
                 foreach (var job in _craterJobs.ToArray())
                     if (!_products.Contains(job.Key)) job.Value.Cancel();
+                foreach (var product in _classicProposals.Keys.Where(product => !_products.Contains(product)).ToArray())
+                    ForgetClassicProposal(product);
             };
             if (loadFlyers) LoadFlyers();
 

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../FlyerMonkey.Reviewer.Windows/FlyerMonkey.Reviewer.Windows.csproj" />
+    <ProjectReference Include="../../tools/ReviewerImageLibrary/ReviewerImageLibrary.csproj" />
+    <None Include="../../database/migrations/sqlite/015_001_ImageLibrary.sql" CopyToOutputDirectory="PreserveNewest" Link="015_001_ImageLibrary.sql" />
+    <None Include="../../database/migrations/sqlite/016_001_ExtractionImageVersions.sql" CopyToOutputDirectory="PreserveNewest" Link="016_001_ExtractionImageVersions.sql" />
+  </ItemGroup>
+</Project>

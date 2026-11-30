@@ -95,7 +95,7 @@ internal static class Program
         var accepted = new ClassicImageProposal(p, (_, _) => Task.FromResult(replacement)); await accepted.GenerateAsync("brighter");
         await accepted.AcceptAsync(folder); var acceptedPath = p.ImageFilePath!;
         Check(acceptedPath != original && File.ReadAllBytes(acceptedPath).SequenceEqual(replacement) && File.ReadAllBytes(original).SequenceEqual(originalBytes), "explicit acceptance changes reference and preserves original file");
-        Check(p.HasImage && p.ImageActionText == "Crater It!", "accepted image keeps one-click Crater action; editing is separate");
+        Check(p.HasImage && p.ImageActionText == "Classic Crater", "accepted image keeps the Classic Crater action");
         await Fails<InvalidOperationException>(() => accepted.AcceptAsync(folder), "double acceptance refused");
         await saver.UpdateSavedExtractionAsync(1, products);
         Check((await Reload())[0].ImageFilePath == acceptedPath, "accepted image survives SQLite Save/reload");

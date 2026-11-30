@@ -1,13 +1,23 @@
 <Window x:Class="FlyerMonkey.Reviewer.Windows.ClassicImageEditorWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Classic Crater It - Review Image" Width="900" Height="700" MinWidth="620" MinHeight="550" WindowStartupLocation="CenterOwner">
+        xmlns:local="clr-namespace:FlyerMonkey.Reviewer.Windows"
+        Title="Classic Crater - Review Image" Width="900" Height="700" MinWidth="620" MinHeight="550" WindowStartupLocation="CenterOwner">
     <Grid Margin="16">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <TextBlock x:Name="ProductHeading" FontSize="18" FontWeight="Bold" TextWrapping="Wrap" Margin="0,0,0,12"/>
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
-            <DockPanel Margin="0,0,8,0"><TextBlock DockPanel.Dock="Top" Text="Current image (kept until acceptance)" Margin="0,0,0,6"/><Border BorderBrush="{DynamicResource ReviewerBorder}" BorderThickness="1"><Image x:Name="OriginalImage" Stretch="Uniform" Margin="8"/></Border></DockPanel>
+            <DockPanel Margin="0,0,8,0">
+                <TextBlock DockPanel.Dock="Top" Text="Current image (kept until acceptance)" Margin="0,0,0,6"/>
+                <StackPanel DockPanel.Dock="Top" Visibility="{Binding MissingVisibility, ElementName=OriginalImage}">
+                    <TextBlock Text="Current image missing or unavailable" TextWrapping="Wrap"/>
+                    <Button Content="Retry image" Click="RetryImage_Click" HorizontalAlignment="Left" Margin="0,4"/>
+                </StackPanel>
+                <Border BorderBrush="{DynamicResource ReviewerBorder}" BorderThickness="1">
+                    <local:ProductThumbnail x:Name="OriginalImage" Stretch="Uniform" Margin="8"/>
+                </Border>
+            </DockPanel>
             <DockPanel Grid.Column="1" Margin="8,0,0,0"><TextBlock DockPanel.Dock="Top" Text="Proposed image" Margin="0,0,0,6"/><Border BorderBrush="{DynamicResource ReviewerBorder}" BorderThickness="1"><Image x:Name="ProposedImage" Stretch="Uniform" Margin="8"/></Border></DockPanel>
         </Grid>
         <StackPanel Grid.Row="2" Margin="0,12,0,0"><TextBlock Text="Optional instructions for this image"/><TextBox x:Name="Instructions" AcceptsReturn="True" TextWrapping="Wrap" Height="65" VerticalScrollBarVisibility="Auto" Margin="0,6,0,0"/></StackPanel>

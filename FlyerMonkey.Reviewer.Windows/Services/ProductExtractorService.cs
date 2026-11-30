@@ -131,7 +131,13 @@ When reference product packaging is visible:
         var result =
     products ?? new List<ExtractedProduct>();
 
-        foreach (var product in result) { product.PackSizeManuallyCorrected = false; ExtractionNormalizationService.NormalizeFresh(product); }
+        foreach (var product in result)
+        {
+            product.SubjectID = Guid.NewGuid();
+            product.AdditionalExtractionData = null;
+            product.PackSizeManuallyCorrected = false;
+            ExtractionNormalizationService.NormalizeFresh(product);
+        }
 
         return result;
     }

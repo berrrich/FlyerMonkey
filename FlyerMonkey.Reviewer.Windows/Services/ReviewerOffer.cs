@@ -64,24 +64,4 @@ public static class ReviewerOffer
         };
     }
 
-    public static async Task<(int ProductId, ProductMatch Match, int? ReusedOfferId)> CommitAsync(
-        ExtractedProduct card, Product product, Offer offer, IReadOnlyList<Product> catalogue,
-        Func<int, Task<List<Offer>>> readExisting, Func<Product, Task<int>> createProduct, Func<Offer, Task<int>> addOffer)
-    {
-        if (card.OfferReview == OfferReviewChoice.ReuseExisting && card.ConfirmedOfferID.HasValue)
-        {
-            var review = card.CatalogueReview;
-            var match = ProductIdentity.Match(product, catalogue, review?.Choice ?? ProductReviewChoice.Automatic,
-                review?.AppliesTo(card) == true ? review.Target : null);
-            if (match.ReuseId is int existingProductId)
-            {
-                offer.ProductID = existingProductId;
-                var existing = await readExisting(existingProductId);
-                var reusedOffer = OfferIdentity.ConfirmedReuse(offer, existing, card.ConfirmedOfferID);
-                if (reusedOffer.HasValue) return (existingProductId, match, reusedOffer);
-            }
-        }
-        var saved = await ExtractedProductIdentity.SaveOfferAsync(card, product, offer, catalogue, createProduct, addOffer);
-        return (saved.ProductId, saved.Match, null);
-    }
 }

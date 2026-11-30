@@ -1,5 +1,7 @@
 using Azure.Storage.Blobs;
+using Azure.Storage.Blobs.Models;
 using System.IO;
+using System.Security.Cryptography;
 using Azure;
 
 namespace FlyerMonkey.Reviewer.Windows.Services;
@@ -39,18 +41,33 @@ public class ProductImageUploadService
         var containerClient =
             _blobServiceClient.GetBlobContainerClient(ContainerName);
 
-        var blobName =
-            Path.GetFileName(localFilePath);
-
-        var blobClient =
-            containerClient.GetBlobClient(blobName);
-
+        await using var input = File.Open(localFilePath, FileMode.Open, FileAccess.Read, FileShare.Read);
         try
         {
-            await blobClient.UploadAsync(
-                localFilePath,
-                overwrite: true,
-                cancellationToken);
+            var hash = await SHA256.HashDataAsync(input, cancellationToken);
+            var digest = Convert.ToHexString(hash).ToLowerInvariant();
+            input.Position = 0;
+            var blobName = $"versions/sha256/{digest}.jpg";
+            var blobClient = containerClient.GetBlobClient(blobName);
+            try
+            {
+                await blobClient.UploadAsync(input, new BlobUploadOptions
+                {
+                    Conditions = new BlobRequestConditions { IfNoneMatch = ETag.All },
+                    HttpHeaders = new BlobHttpHeaders { ContentType = "image/jpeg" }
+                }, cancellationToken);
+            }
+            catch (RequestFailedException ex) when (
+                (ex.Status == 409 && ex.ErrorCode == "BlobAlreadyExists")
+                || (ex.Status == 412 && ex.ErrorCode == "ConditionNotMet"))
+            {
+                var existing = await blobClient.DownloadStreamingAsync(cancellationToken: cancellationToken);
+                await using var bytes = existing.Value.Content;
+                var existingHash = await SHA256.HashDataAsync(bytes, cancellationToken);
+                if (existing.Value.Details.ContentLength != input.Length || !hash.AsSpan().SequenceEqual(existingHash))
+                    throw new InvalidOperationException("Existing catalogue blob does not match its version key.");
+            }
+            return $"{ContainerName}/{blobName}";
         }
         catch (RequestFailedException ex)
         {
@@ -64,7 +81,5 @@ public class ProductImageUploadService
         {
             throw new InvalidOperationException("Azure Blob upload to product-images timed out or was canceled; HTTP status unavailable.");
         }
-
-        return $"{ContainerName}/{blobName}";
     }
 }
